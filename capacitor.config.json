@@ -1,0 +1,13 @@
+{
+  "appId": "com.ninjastudio.pubgaim",
+  "appName": "PUBG AIM",
+  "webDir": "dist",
+  "backgroundColor": "#000000",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#000000",
+    "webContentsDebuggingEnabled": true
+  }
+}
