@@ -68,6 +68,18 @@ jobs:
                 "    <uses-permission android:name=\"android.permission.INTERNET\" />\n</manifest>"
               );
             }
+            if (!xml.includes("android.permission.RECORD_AUDIO")) {
+              xml = xml.replace(
+                "</manifest>",
+                "    <uses-permission android:name=\"android.permission.RECORD_AUDIO\" />\n</manifest>"
+              );
+            }
+            if (!xml.includes("android.permission.MODIFY_AUDIO_SETTINGS")) {
+              xml = xml.replace(
+                "</manifest>",
+                "    <uses-permission android:name=\"android.permission.MODIFY_AUDIO_SETTINGS\" />\n</manifest>"
+              );
+            }
             if (!xml.includes("android:hardwareAccelerated=")) {
               xml = xml.replace(
                 "<application",

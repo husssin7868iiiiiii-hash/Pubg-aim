@@ -92,8 +92,63 @@
   }
 }
 
+@keyframes dangerLetterShine {
+  0% {
+    opacity: 0.42;
+    color: #ffffff;
+    text-shadow: 0 0 0 rgba(255, 255, 255, 0);
+    transform: scale(0.96);
+  }
+  28% {
+    opacity: 1;
+    color: #ffffff;
+    text-shadow:
+      0 0 10px rgba(255, 255, 255, 0.95),
+      0 0 24px rgba(255, 255, 255, 0.85),
+      0 0 42px rgba(255, 255, 255, 0.6);
+    transform: scale(1.16);
+  }
+  65%,
+  100% {
+    opacity: 1;
+    color: #ffffff;
+    text-shadow: 0 0 10px rgba(255, 255, 255, 0.35);
+    transform: scale(1);
+  }
+}
+
+@keyframes dangerIntroFade {
+  0% {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  8% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  88% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+}
+
 .animate-ninja-intro {
   animation: ninjaZoomFade 4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-danger-intro {
+  animation: dangerIntroFade 4.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-danger-letter {
+  display: inline-block;
+  color: #ffffff;
+  opacity: 0.42;
+  animation: dangerLetterShine 0.72s cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
 }
 
 .animate-fire-flicker {

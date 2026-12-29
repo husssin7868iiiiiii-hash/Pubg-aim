@@ -177,12 +177,36 @@ class SoundEngine {
       q = 0.6;
       vol = 0.55 * atten;
       punchFreq = 120;
+    } else if (weaponId === 'kar98') {
+      dur = 0.36;
+      freq = 1020;
+      q = 0.68;
+      vol = 0.5 * atten;
+      punchFreq = 135;
+    } else if (weaponId === 'dp28') {
+      dur = 0.22;
+      freq = 940;
+      q = 0.72;
+      vol = 0.44 * atten;
+      punchFreq = 148;
     } else if (weaponId === 'akm') {
       dur = 0.2;
       freq = 1050;
       q = 0.75;
       vol = 0.42 * atten;
       punchFreq = 155;
+    } else if (weaponId === 'p90') {
+      dur = 0.095;
+      freq = 1980;
+      q = 1.05;
+      vol = 0.25 * atten;
+      punchFreq = 225;
+    } else if (weaponId === 'uzi') {
+      dur = 0.08;
+      freq = 2250;
+      q = 1.15;
+      vol = 0.23 * atten;
+      punchFreq = 250;
     } else if (weaponId === 'ump') {
       dur = 0.11;
       freq = 1850;
@@ -457,8 +481,8 @@ class SoundEngine {
     if (!ctx) return;
     if (this.lobbyMusicTimer !== null) return;
 
-    // 96 BPM -> 312.5 ms per eighth-note step (32 steps = 4 bars phrase)
-    // Heroic Em -> C -> G/D -> B7 Battle Royale Piano Melody + Tactical Beat
+    // 96 BPM -> 312 ms per eighth-note step (32 steps = 4 bars phrase)
+    // Expressive Grand Piano Lobby Tune (Em -> C -> G/D -> B7) with warm echo + soft pulse
     const melodyHz: (number | null)[] = [
       // Bar 1 (Em)
       329.63, 392.0, 493.88, 659.25, 493.88, 392.0, 493.88, 329.63,
@@ -469,6 +493,14 @@ class SoundEngine {
       // Bar 4 (B -> Em turnaround)
       246.94, 311.13, 369.99, 493.88, 440.0, 392.0, 369.99, 329.63,
     ];
+
+    const chordPadHz: Record<number, number[]> = {
+      0: [164.81, 196.0, 246.94], // Em
+      8: [130.81, 164.81, 196.0], // C
+      16: [196.0, 246.94, 293.66], // G
+      20: [146.83, 185.0, 220.0], // D
+      24: [123.47, 155.56, 185.0], // B
+    };
 
     const bassRoots: Record<number, number> = {
       0: 82.41, // E2
@@ -494,25 +526,35 @@ class SoundEngine {
       // Left-hand warm grand piano bass octave
       const rootHz = bassRoots[step];
       if (rootHz) {
-        this.playPianoNote(c, rootHz, now, 1.45, 0.12);
-        this.playPianoNote(c, rootHz * 2, now, 1.15, 0.08);
+        this.playPianoNote(c, rootHz, now, 1.9, 0.14);
+        this.playPianoNote(c, rootHz * 2, now, 1.5, 0.095);
       }
 
-      // Right-hand expressive piano melody
+      // Soft grand piano rolled chord accompaniment on bar changes
+      const chord = chordPadHz[step];
+      if (chord) {
+        chord.forEach((hz, idx) => {
+          this.playPianoNote(c, hz, now + idx * 0.035, 1.75, 0.055);
+        });
+      }
+
+      // Right-hand expressive piano melody with gentle echo repeat
       const noteHz = melodyHz[step];
       if (noteHz) {
-        const accent = barStep === 0 || barStep === 3 ? 0.145 : 0.105;
-        this.playPianoNote(c, noteHz, now, barStep === 3 ? 0.85 : 0.56, accent);
+        const accent = barStep === 0 || barStep === 3 ? 0.17 : 0.125;
+        this.playPianoNote(c, noteHz, now, barStep === 3 ? 1.15 : 0.78, accent);
+        // Subtle hall echo tail
+        this.playPianoNote(c, noteHz, now + 0.24, 0.55, accent * 0.24);
       }
 
-      // Tactical Beat: Deep Kick on 0, 3, 4 | Crisp Snare/Rim on 2, 6 | Soft Hi-hat pulse
-      if (barStep === 0 || barStep === 3 || barStep === 4) {
-        this.playLobbyKick(c, now, barStep === 0 ? 0.22 : 0.15);
+      // Soft Tactical Beat under the piano melody
+      if (barStep === 0 || barStep === 4) {
+        this.playLobbyKick(c, now, barStep === 0 ? 0.17 : 0.11);
       }
       if (barStep === 2 || barStep === 6) {
         this.playLobbySnare(c, now);
       }
-      this.playLobbyHiHat(c, now, barStep % 2 === 1 ? 0.026 : 0.014);
+      this.playLobbyHiHat(c, now, barStep % 2 === 1 ? 0.018 : 0.01);
     };
 
     this.lobbyMusicStep = 0;
@@ -523,13 +565,13 @@ class SoundEngine {
   private playPianoNote(ctx: AudioContext, freq: number, when: number, dur: number, vel: number) {
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(4200, freq * 6.5), when);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(240, freq * 1.6), when + dur);
+    filter.frequency.setValueAtTime(Math.min(4800, freq * 7.2), when);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(220, freq * 1.45), when + dur);
 
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0008, when);
-    env.gain.linearRampToValueAtTime(vel, when + 0.012);
-    env.gain.exponentialRampToValueAtTime(vel * 0.42, when + dur * 0.35);
+    env.gain.linearRampToValueAtTime(vel, when + 0.01);
+    env.gain.exponentialRampToValueAtTime(vel * 0.48, when + dur * 0.28);
     env.gain.exponentialRampToValueAtTime(0.0008, when + dur);
 
     const osc1 = ctx.createOscillator();
@@ -540,16 +582,25 @@ class SoundEngine {
     osc2.type = 'sine';
     osc2.frequency.setValueAtTime(freq * 2, when);
     const harmGain = ctx.createGain();
-    harmGain.gain.value = 0.28;
+    harmGain.gain.value = 0.26;
+
+    const osc3 = ctx.createOscillator();
+    osc3.type = 'sine';
+    osc3.frequency.setValueAtTime(freq * 3, when);
+    const harm3Gain = ctx.createGain();
+    harm3Gain.gain.value = 0.07;
 
     osc1.connect(filter);
     osc2.connect(harmGain).connect(filter);
+    osc3.connect(harm3Gain).connect(filter);
     filter.connect(env).connect(ctx.destination);
 
     osc1.start(when);
     osc2.start(when);
-    osc1.stop(when + dur + 0.04);
-    osc2.stop(when + dur + 0.04);
+    osc3.start(when);
+    osc1.stop(when + dur + 0.05);
+    osc2.stop(when + dur + 0.05);
+    osc3.stop(when + dur + 0.05);
   }
 
   private playLobbyKick(ctx: AudioContext, when: number, vol: number) {

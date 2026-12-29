@@ -7,6 +7,8 @@ import {
   DoorOpen,
   Heart,
   Map as MapIcon,
+  Mic,
+  MicOff,
   Pause,
   PlusSquare,
   RotateCw,
@@ -18,7 +20,63 @@ import {
 } from 'lucide-react';
 import { WEAPONS } from '../game/constants';
 import { BattleRoyaleEngine } from '../game/engine';
-import { HudSnapshot, ScopeLevel } from '../game/types';
+import { HudSnapshot, ScopeLevel, WeaponId } from '../game/types';
+
+const GUNS_ATLAS_A = '/src/assets/images/guns_atlas_a_1798518656263.jpg';
+const GUNS_ATLAS_B = '/src/assets/images/guns_atlas_b_1798518656241.jpg';
+const MED_ITEMS_ATLAS = '/src/assets/images/med_items_atlas_1798518643180.jpg';
+
+const WEAPON_ICON_MAP: Partial<Record<WeaponId, { url: string; pos: string }>> = {
+  m416: { url: GUNS_ATLAS_A, pos: '0% 0%' },
+  akm: { url: GUNS_ATLAS_A, pos: '100% 0%' },
+  kar98: { url: GUNS_ATLAS_A, pos: '0% 100%' },
+  scarl: { url: GUNS_ATLAS_A, pos: '100% 100%' },
+  dp28: { url: GUNS_ATLAS_B, pos: '0% 0%' },
+  p90: { url: GUNS_ATLAS_B, pos: '100% 0%' },
+  uzi: { url: GUNS_ATLAS_B, pos: '0% 100%' },
+  pan: { url: GUNS_ATLAS_B, pos: '100% 100%' },
+};
+
+const MED_ICON_POS: Record<'medkit' | 'firstaid' | 'syringe' | 'bandage', string> = {
+  medkit: '0% 0%',
+  firstaid: '100% 0%',
+  syringe: '0% 100%',
+  bandage: '100% 100%',
+};
+
+function WeaponSprite({ id, className = 'w-12 h-6' }: { id: WeaponId; className?: string }) {
+  const icon = WEAPON_ICON_MAP[id];
+  if (!icon) return null;
+  return (
+    <span
+      className={`inline-block rounded-sm bg-no-repeat shrink-0 ${className}`}
+      style={{
+        backgroundImage: `url(${icon.url})`,
+        backgroundSize: '200% 200%',
+        backgroundPosition: icon.pos,
+      }}
+    />
+  );
+}
+
+function MedSprite({
+  type,
+  className = 'w-5 h-5',
+}: {
+  type: 'medkit' | 'firstaid' | 'syringe' | 'bandage';
+  className?: string;
+}) {
+  return (
+    <span
+      className={`inline-block rounded-sm bg-no-repeat shrink-0 ${className}`}
+      style={{
+        backgroundImage: `url(${MED_ITEMS_ATLAS})`,
+        backgroundSize: '200% 200%',
+        backgroundPosition: MED_ICON_POS[type],
+      }}
+    />
+  );
+}
 
 interface GameHudProps {
   hud: HudSnapshot;
@@ -40,6 +98,142 @@ export const GameHud: React.FC<GameHudProps> = ({
   const miniMapRef = useRef<HTMLCanvasElement | null>(null);
   const fullMapRef = useRef<HTMLCanvasElement | null>(null);
   const [showFullMap, setShowFullMap] = useState(false);
+  const [micMode, setMicMode] = useState<'off' | 'team' | 'all'>('off');
+  const [micSpeaking, setMicSpeaking] = useState(false);
+  const [micError, setMicError] = useState('');
+  const [showMicPrompt, setShowMicPrompt] = useState(false);
+  const [micPromptState, setMicPromptState] = useState<'ask' | 'requesting' | 'denied' | 'unavailable'>('ask');
+  const [micPromptDetail, setMicPromptDetail] = useState('');
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const micAudioCtxRef = useRef<AudioContext | null>(null);
+  const micRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (micRafRef.current !== null) cancelAnimationFrame(micRafRef.current);
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      micAudioCtxRef.current?.close().catch(() => {});
+    };
+  }, []);
+
+  const stopMic = () => {
+    if (micRafRef.current !== null) {
+      cancelAnimationFrame(micRafRef.current);
+      micRafRef.current = null;
+    }
+    micStreamRef.current?.getTracks().forEach((t) => t.stop());
+    micStreamRef.current = null;
+    micAudioCtxRef.current?.close().catch(() => {});
+    micAudioCtxRef.current = null;
+    setMicSpeaking(false);
+  };
+
+  const requestAndStartMic = async (targetMode: 'team' | 'all' = 'team') => {
+    setMicError('');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setMicPromptState('unavailable');
+      setMicPromptDetail('Is browser/device mein microphone support ya permission available nahi hai.');
+      setShowMicPrompt(true);
+      setMicMode('off');
+      return;
+    }
+    setMicPromptState('requesting');
+    setMicPromptDetail('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = stream;
+      const AC =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AC();
+      micAudioCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const poll = () => {
+        if (!micStreamRef.current) return;
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += data[i];
+        setMicSpeaking(sum / data.length > 18);
+        micRafRef.current = requestAnimationFrame(poll);
+      };
+      poll();
+      setMicMode(targetMode);
+      setShowMicPrompt(false);
+      setMicError('');
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : '';
+      if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setMicPromptState('unavailable');
+        setMicPromptDetail('Koi microphone device nahi mila. Headset ya mic connect karke dobara try karein.');
+        setMicError('No Mic');
+      } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+        setMicPromptState('unavailable');
+        setMicPromptDetail('Microphone kisi aur app mein use ho raha hai. Usse band karke try karein.');
+        setMicError('Mic Busy');
+      } else {
+        setMicPromptState('denied');
+        setMicPromptDetail(
+          'Microphone permission deny ho gayi hai. Browser address bar ya device settings mein jaakar Mic "Allow" karein, phir Try Again dabayein.'
+        );
+        setMicError('Allow Mic');
+      }
+      setShowMicPrompt(true);
+      setMicMode('off');
+    }
+  };
+
+  const handleCycleMic = async () => {
+    setMicError('');
+    const next: 'off' | 'team' | 'all' =
+      micMode === 'off' ? 'team' : micMode === 'team' ? 'all' : 'off';
+    if (next === 'off') {
+      stopMic();
+      setMicMode('off');
+      return;
+    }
+    if (micStreamRef.current) {
+      setMicMode(next);
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setMicPromptState('unavailable');
+      setMicPromptDetail('Is browser/device mein microphone support ya permission available nahi hai.');
+      setShowMicPrompt(true);
+      setMicMode('off');
+      return;
+    }
+    try {
+      if (navigator.permissions && navigator.permissions.query) {
+        const status = await navigator.permissions.query({
+          name: 'microphone' as PermissionName,
+        });
+        if (status.state === 'granted') {
+          await requestAndStartMic(next);
+          return;
+        }
+        if (status.state === 'denied') {
+          setMicPromptState('denied');
+          setMicPromptDetail(
+            'Microphone permission block hai. Browser address bar ya device settings mein Mic "Allow" karein, phir Try Again dabayein.'
+          );
+          setShowMicPrompt(true);
+          return;
+        }
+      }
+    } catch {
+      // Permissions API unsupported — show in-game prompt below
+    }
+    setMicPromptState('ask');
+    setMicPromptDetail('');
+    setShowMicPrompt(true);
+  };
 
   const joyContainerRef = useRef<HTMLDivElement | null>(null);
   const [joyKnob, setJoyKnob] = useState({ x: 0, y: 0 });
@@ -122,6 +316,7 @@ export const GameHud: React.FC<GameHudProps> = ({
     return `${m}:${s.toString().padStart(2, '0')}`;
   };
 
+  const isSpawnIsland = hud.phase === 'spawn_island';
   const isPlane = hud.phase === 'plane';
   const isParachute = hud.phase === 'parachute';
   const isPlaying = hud.phase === 'playing';
@@ -327,8 +522,55 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         </div>
 
-        {/* Top-Right: Tactical Mini-Map */}
-        <div className="pointer-events-auto flex flex-col items-end">
+        {/* Top-Right: PUBG-Style Speaker & Mic Buttons beside Tactical Mini-Map */}
+        <div className="pointer-events-auto flex items-start gap-2">
+          <div className="flex flex-col gap-1.5 items-center pt-0.5">
+            <button
+              type="button"
+              onClick={onToggleMute}
+              title={muted ? 'Speaker Off (Unmute)' : 'Speaker On (Mute)'}
+              className={`${compact ? 'w-8 h-8' : 'w-10 h-10'} rounded-full border-2 flex flex-col items-center justify-center transition-all cursor-pointer shadow-md ${
+                muted
+                  ? 'bg-zinc-950/90 border-red-500/70 text-red-400'
+                  : 'bg-zinc-950/90 border-amber-400/80 text-amber-300 hover:bg-amber-500/20'
+              }`}
+            >
+              {muted ? (
+                <VolumeX className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+              ) : (
+                <Volume2 className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+              )}
+              <span className="text-[7px] font-bold leading-none mt-0.5">{muted ? 'OFF' : 'ALL'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCycleMic}
+              title={micMode === 'off' ? 'Turn Mic On (Team)' : micMode === 'team' ? 'Mic: Team (Tap for All)' : 'Mic: All (Tap for Off)'}
+              className={`${compact ? 'w-8 h-8' : 'w-10 h-10'} rounded-full border-2 flex flex-col items-center justify-center transition-all cursor-pointer shadow-md ${
+                micMode === 'off'
+                  ? 'bg-zinc-950/90 border-white/25 text-zinc-400 hover:border-white/50'
+                  : micSpeaking
+                    ? 'bg-emerald-500/30 border-emerald-400 text-emerald-200 ring-2 ring-emerald-400/60 animate-pulse'
+                    : 'bg-zinc-950/90 border-emerald-400/80 text-emerald-300 hover:bg-emerald-500/20'
+              }`}
+            >
+              {micMode === 'off' ? (
+                <MicOff className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+              ) : (
+                <Mic className={compact ? 'w-3.5 h-3.5' : 'w-4 h-4'} />
+              )}
+              <span className="text-[7px] font-bold leading-none mt-0.5">
+                {micMode === 'off' ? 'MIC' : micMode.toUpperCase()}
+              </span>
+            </button>
+            {micError && (
+              <span className="text-[8px] font-bold text-red-400 bg-black/80 px-1 rounded whitespace-nowrap">
+                {micError}
+              </span>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={() => setShowFullMap(true)}
@@ -350,7 +592,24 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* CENTER OVERLAYS */}
       <div className="relative z-10 flex flex-col items-center justify-center pointer-events-none">
-        {hud.statusBanner && (
+        {isSpawnIsland && (
+          <div className="mt-4 flex flex-col items-center gap-1.5 bg-zinc-950/90 border-2 border-amber-400/75 px-6 py-3 rounded-lg shadow-[0_0_32px_rgba(245,158,11,0.35)]">
+            <span className="text-[11px] font-bold tracking-[0.22em] text-amber-300 uppercase">
+              Spawn Island · Real Players Only ({hud.spawnIslandPlayers})
+            </span>
+            <div className="flex items-baseline gap-2">
+              <span className="text-xs font-semibold text-zinc-300 uppercase tracking-wider">
+                Plane departs in
+              </span>
+              <span className="font-mono-num text-3xl sm:text-4xl font-black text-white leading-none">
+                {hud.spawnCountdown}
+              </span>
+              <span className="text-xs font-bold text-amber-400 uppercase">sec</span>
+            </div>
+          </div>
+        )}
+
+        {hud.statusBanner && !isSpawnIsland && (
           <div className="mt-2 bg-zinc-950/85 border border-amber-500/40 text-amber-300 text-xs sm:text-sm font-display font-bold tracking-wider px-4 py-1.5 rounded uppercase">
             {hud.statusBanner}
           </div>
@@ -614,50 +873,69 @@ export const GameHud: React.FC<GameHudProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => engine?.manualPickup(item.id)}
-                      className={`${compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1 text-xs'} rounded bg-zinc-950/90 border border-amber-400/60 font-semibold text-amber-300 hover:bg-amber-500 hover:text-black cursor-pointer`}
+                      className={`${compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1 text-xs'} rounded bg-zinc-950/90 border border-amber-400/60 font-semibold text-amber-300 hover:bg-amber-500 hover:text-black flex items-center gap-1.5 cursor-pointer`}
                     >
-                      [F] {item.label}
+                      {item.weaponId && <WeaponSprite id={item.weaponId} className="w-8 h-4" />}
+                      {(item.category === 'medkit' || item.category === 'firstaid' || item.category === 'syringe' || item.category === 'bandage') && (
+                        <MedSprite type={item.category} className="w-4 h-4" />
+                      )}
+                      <span>[F] {item.label}</span>
                     </button>
                   ))}
                 </div>
               )}
 
-              {/* Quick Heals (Medkit, First Aid Kit, Bandage, Energy Drink) & Scopes */}
+              {/* Quick Heals with Real PUBG Item Textures (Med Kit, First Aid Kit, Syringe Injection, Bandage, Energy) */}
               <div className="pointer-events-auto flex items-center flex-wrap justify-center gap-1">
                 <button
                   type="button"
                   onClick={() => engine?.useHeal('medkit')}
                   disabled={hud.medkits <= 0}
-                  className={`${compact ? 'px-1.5 py-1 text-[10px]' : 'px-2 py-1.5 text-xs'} rounded bg-zinc-950/85 border border-white/15 flex items-center gap-1 text-zinc-200 disabled:opacity-40 hover:border-red-400 cursor-pointer`}
+                  title="Med Kit [H] — Full 100 HP"
+                  className={`${compact ? 'px-1.5 py-1 text-[10px]' : 'px-2 py-1 text-xs'} rounded bg-zinc-950/90 border border-white/15 flex items-center gap-1 text-zinc-100 disabled:opacity-40 hover:border-red-400 cursor-pointer`}
                 >
-                  <Heart className="w-3 h-3 text-red-400" />
-                  <span>Med ({hud.medkits})</span>
+                  <MedSprite type="medkit" className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
+                  <span>{compact ? hud.medkits : `Med (${hud.medkits})`}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => engine?.useHeal('firstaid')}
                   disabled={hud.firstAidKits <= 0}
-                  className={`${compact ? 'px-1.5 py-1 text-[10px]' : 'px-2 py-1.5 text-xs'} rounded bg-zinc-950/85 border border-white/15 flex items-center gap-1 text-zinc-200 disabled:opacity-40 hover:border-rose-400 cursor-pointer`}
+                  title="First Aid Kit [J] — Heals up to 85 HP"
+                  className={`${compact ? 'px-1.5 py-1 text-[10px]' : 'px-2 py-1 text-xs'} rounded bg-zinc-950/90 border border-white/15 flex items-center gap-1 text-zinc-100 disabled:opacity-40 hover:border-orange-400 cursor-pointer`}
                 >
-                  <PlusSquare className="w-3 h-3 text-rose-400" />
-                  <span>{compact ? `FA (${hud.firstAidKits})` : `First Aid (${hud.firstAidKits})`}</span>
+                  <MedSprite type="firstaid" className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
+                  <span>{compact ? hud.firstAidKits : `First Aid (${hud.firstAidKits})`}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engine?.useHeal('syringe')}
+                  disabled={hud.syringes <= 0}
+                  title="Adrenaline Syringe [K] — 100 Boost + 25 HP"
+                  className={`${compact ? 'px-1.5 py-1 text-[10px]' : 'px-2 py-1 text-xs'} rounded bg-zinc-950/90 border border-white/15 flex items-center gap-1 text-zinc-100 disabled:opacity-40 hover:border-rose-400 cursor-pointer`}
+                >
+                  <MedSprite type="syringe" className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
+                  <span>{compact ? hud.syringes : `Syringe (${hud.syringes})`}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => engine?.useHeal('bandage')}
                   disabled={hud.bandages <= 0}
-                  className={`${compact ? 'px-1.5 py-1 text-[10px]' : 'px-2 py-1.5 text-xs'} rounded bg-zinc-950/85 border border-white/15 flex items-center gap-1 text-zinc-200 disabled:opacity-40 hover:border-emerald-400 cursor-pointer`}
+                  title="Bandage [B] — +15 HP"
+                  className={`${compact ? 'px-1.5 py-1 text-[10px]' : 'px-2 py-1 text-xs'} rounded bg-zinc-950/90 border border-white/15 flex items-center gap-1 text-zinc-100 disabled:opacity-40 hover:border-emerald-400 cursor-pointer`}
                 >
-                  <span>Band ({hud.bandages})</span>
+                  <MedSprite type="bandage" className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
+                  <span>{compact ? hud.bandages : `Band (${hud.bandages})`}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => engine?.useHeal('energy')}
                   disabled={hud.energyDrinks <= 0}
-                  className={`${compact ? 'px-1.5 py-1 text-[10px]' : 'px-2 py-1.5 text-xs'} rounded bg-zinc-950/85 border border-white/15 flex items-center gap-1 text-zinc-200 disabled:opacity-40 hover:border-sky-400 cursor-pointer`}
+                  title="Energy Drink [G]"
+                  className={`${compact ? 'px-1.5 py-1 text-[10px]' : 'px-2 py-1 text-xs'} rounded bg-zinc-950/90 border border-white/15 flex items-center gap-1 text-zinc-200 disabled:opacity-40 hover:border-sky-400 cursor-pointer`}
                 >
-                  <Zap className="w-3 h-3 text-sky-400" />
-                  <span>{compact ? `En (${hud.energyDrinks})` : `Energy (${hud.energyDrinks})`}</span>
+                  <Zap className="w-3.5 h-3.5 text-sky-400" />
+                  <span>{hud.energyDrinks}</span>
                 </button>
 
                 {activeSpec?.canScope && (
@@ -734,8 +1012,13 @@ export const GameHud: React.FC<GameHudProps> = ({
                           )}
                         </div>
                       </div>
-                      <div className={`${compact ? 'text-[10px]' : 'text-xs'} font-bold truncate text-white`}>
-                        {spec ? spec.name : active ? (hud.isSwimming ? 'Swim' : 'Fists') : 'Empty'}
+                      <div className="flex items-center gap-1.5">
+                        {inst && WEAPON_ICON_MAP[inst.id] && (
+                          <WeaponSprite id={inst.id} className={compact ? 'w-9 h-4' : 'w-12 h-6'} />
+                        )}
+                        <div className={`${compact ? 'text-[10px]' : 'text-xs'} font-bold truncate text-white`}>
+                          {spec ? spec.name : active ? (hud.isSwimming ? 'Swim' : 'Fists') : 'Empty'}
+                        </div>
                       </div>
                       <div className={`${compact ? 'text-[9px]' : 'text-[11px]'} font-mono-num text-zinc-300 truncate`}>
                         {spec
@@ -822,13 +1105,14 @@ export const GameHud: React.FC<GameHudProps> = ({
                       onClick={() => {
                         if (hud.medkits > 0) engine?.useHeal('medkit');
                         else if (hud.firstAidKits > 0) engine?.useHeal('firstaid');
+                        else if (hud.syringes > 0) engine?.useHeal('syringe');
                         else if (hud.bandages > 0) engine?.useHeal('bandage');
                         else if (hud.energyDrinks > 0) engine?.useHeal('energy');
                       }}
-                      disabled={hud.isSwimming || hud.medkits + hud.firstAidKits + hud.bandages + hud.energyDrinks <= 0}
+                      disabled={hud.isSwimming || hud.medkits + hud.firstAidKits + hud.syringes + hud.bandages + hud.energyDrinks <= 0}
                       className="px-2 py-1 rounded bg-zinc-950/85 border border-white/20 text-[10px] font-bold text-emerald-300 disabled:opacity-40"
                     >
-                      HEAL ({hud.medkits + hud.firstAidKits + hud.bandages})
+                      HEAL ({hud.medkits + hud.firstAidKits + hud.syringes + hud.bandages})
                     </button>
                     {[0, 1, 2, 3, 4].map((idx) => {
                       const inst = idx === 4 ? (hud.grenades > 0 ? { id: 'grenade' as const } : null) : hud.slots[idx];
@@ -983,7 +1267,7 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* Desktop Pointer Lock Hint */}
       {isPlaying && !hud.pointerLocked && !hud.isPaused && !compact && (
         <div className="fixed bottom-1 left-1/2 -translate-x-1/2 text-[11px] text-zinc-300 bg-zinc-950/75 px-2.5 py-0.5 rounded pointer-events-none">
-          Click to aim · WASD Move · Q/E Peek L/R · F Ride/Door/Loot · H/J/B/G Heal · Right-Click Scope · M Map
+          Click to aim · WASD Move · Q/E Peek L/R · F Ride/Door/Loot · H/J/K/B/G Heal · Right-Click Scope · M Map
         </div>
       )}
 
@@ -1053,6 +1337,58 @@ export const GameHud: React.FC<GameHudProps> = ({
                 className="w-full py-2.5 rounded bg-red-950/70 border border-red-500/40 text-red-200 hover:bg-red-900/70 text-sm font-semibold cursor-pointer"
               >
                 Leave Match to Lobby
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Microphone Permission Modal */}
+      {showMicPrompt && (
+        <div className="pointer-events-auto fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="bg-zinc-950 border-2 border-amber-400/60 rounded-xl p-5 max-w-xs sm:max-w-sm w-full max-h-[92%] overflow-y-auto text-center space-y-3 shadow-[0_0_32px_rgba(245,158,11,0.25)]">
+            <div className="mx-auto w-12 h-12 rounded-full bg-amber-500/15 border border-amber-400/60 flex items-center justify-center">
+              {micPromptState === 'denied' || micPromptState === 'unavailable' ? (
+                <MicOff className="w-6 h-6 text-red-400" />
+              ) : (
+                <Mic className="w-6 h-6 text-amber-400" />
+              )}
+            </div>
+            <h3 className="font-display text-base sm:text-lg font-bold text-white uppercase tracking-wider">
+              {micPromptState === 'denied'
+                ? 'Mic Permission Blocked'
+                : micPromptState === 'unavailable'
+                  ? 'Microphone Unavailable'
+                  : 'Microphone Permission'}
+            </h3>
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              {micPromptDetail ||
+                'Voice mic on karne ke liye PUBG AIM ko aapke microphone ki permission chahiye.'}
+            </p>
+            <div className="pt-1 flex flex-col gap-2">
+              {micPromptState !== 'unavailable' && (
+                <button
+                  type="button"
+                  disabled={micPromptState === 'requesting'}
+                  onClick={() => requestAndStartMic('team')}
+                  className="w-full py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-black font-bold text-sm uppercase tracking-wider cursor-pointer"
+                >
+                  {micPromptState === 'requesting'
+                    ? 'Requesting...'
+                    : micPromptState === 'denied'
+                      ? 'Try Again'
+                      : 'Allow Mic'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMicPrompt(false);
+                  if (micPromptState === 'ask') setMicError('');
+                }}
+                className="w-full py-2 rounded-lg bg-zinc-900 border border-white/15 text-zinc-300 hover:text-white text-xs font-semibold uppercase tracking-wider cursor-pointer"
+              >
+                {micPromptState === 'ask' ? "Don't Allow" : 'Close'}
               </button>
             </div>
           </div>

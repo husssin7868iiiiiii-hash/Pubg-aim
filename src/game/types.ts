@@ -2,6 +2,10 @@ export type WeaponId =
   | 'm416'
   | 'scarl'
   | 'akm'
+  | 'kar98'
+  | 'dp28'
+  | 'p90'
+  | 'uzi'
   | 'awm'
   | 'ump'
   | 'pistol'
@@ -69,6 +73,7 @@ export type PlayerStance = 'stand' | 'crouch' | 'prone';
 export type GamePhase =
   | 'intro'
   | 'lobby'
+  | 'spawn_island'
   | 'plane'
   | 'parachute'
   | 'playing'
@@ -80,6 +85,7 @@ export type LootCategory =
   | 'medkit'
   | 'firstaid'
   | 'bandage'
+  | 'syringe'
   | 'energy'
   | 'vest'
   | 'helmet'
@@ -216,7 +222,8 @@ export interface PlayerProfile {
   frameId: string;
   sensitivity: number;
   loggedIn: boolean;
-  loginProvider?: 'google' | 'facebook' | 'whatsapp';
+  uid?: string;
+  loginProvider?: 'google' | 'facebook' | 'guest' | 'whatsapp';
   loginAccount?: string;
   level: number;
   xp: number;
@@ -285,8 +292,11 @@ export interface HudSnapshot {
   medkits: number;
   firstAidKits: number;
   bandages: number;
+  syringes: number;
   energyDrinks: number;
   grenades: number;
+  spawnCountdown: number;
+  spawnIslandPlayers: number;
   yawDeg: number;
   speed: number;
   altitude: number;
@@ -310,4 +320,23 @@ export interface HudSnapshot {
   pointerLocked: boolean;
   currentPoi: string;
   statusBanner: string;
+}
+
+export interface RemotePlayerState {
+  uid: string;
+  roomId: string;
+  name: string;
+  characterId: CharacterId;
+  outfitId: OutfitId;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  hp: number;
+  alive: boolean;
+  stance: PlayerStance;
+  weaponId: WeaponId;
+  moving: boolean;
+  timestamp: number;
 }

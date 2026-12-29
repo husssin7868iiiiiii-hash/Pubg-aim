@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { MAP_HALF, MAP_SIZE, POIS, WATER_LEVEL } from './constants';
+import { MAP_HALF, MAP_SIZE, POIS, SPAWN_ISLAND, WATER_LEVEL, WORLD_SCALE } from './constants';
 import { createVehicleModel } from './models';
 import { WorldTextures } from './textures';
 import {
@@ -46,30 +46,45 @@ function hash2(x: number, z: number): number {
   return s - Math.floor(s);
 }
 
-// Smooth analytical 8000x8000 compact island heightmap
-export function getTerrainHeight(x: number, z: number): number {
-  const nx = x / MAP_HALF;
-  const nz = z / MAP_HALF;
+const OLD_MAP_HALF = 3200;
+
+// Smooth analytical compact island heightmap + offshore Spawn Island
+export function getTerrainHeight(worldX: number, worldZ: number): number {
+  const sdx = worldX - SPAWN_ISLAND.x;
+  const sdz = worldZ - SPAWN_ISLAND.z;
+  const sd = Math.hypot(sdx, sdz);
+  if (sd < SPAWN_ISLAND.radius + 22) {
+    if (sd <= SPAWN_ISLAND.radius * 0.72) {
+      return SPAWN_ISLAND.y + Math.sin(sdx * 0.08) * Math.cos(sdz * 0.08) * 0.25;
+    }
+    const t = Math.min(1, (sd - SPAWN_ISLAND.radius * 0.72) / (SPAWN_ISLAND.radius * 0.28 + 22));
+    return THREE.MathUtils.lerp(SPAWN_ISLAND.y, -9.5, t * t);
+  }
+
+  const x = worldX / WORLD_SCALE;
+  const z = worldZ / WORLD_SCALE;
+  const nx = x / OLD_MAP_HALF;
+  const nz = z / OLD_MAP_HALF;
   const radial = Math.sqrt(nx * nx + nz * nz);
 
   let h =
-    Math.sin(x * 0.001) * Math.cos(z * 0.0011) * 30 +
-    Math.sin(x * 0.0028 + 1.4) * Math.sin(z * 0.0024 + 0.7) * 14 +
-    Math.cos(x * 0.0068 - z * 0.0062) * 4.2 +
+    Math.sin(x * 0.00115) * Math.cos(z * 0.00125) * 32 +
+    Math.sin(x * 0.0031 + 1.4) * Math.sin(z * 0.0027 + 0.7) * 15 +
+    Math.cos(x * 0.0072 - z * 0.0066) * 4.5 +
     19;
 
-  if (z < -1500) {
-    const factor = Math.min(1, (-z - 1500) / 1450);
-    h += factor * (40 + Math.sin(x * 0.002) * 16);
+  if (z < -1350) {
+    const factor = Math.min(1, (-z - 1350) / 1350);
+    h += factor * (38 + Math.sin(x * 0.0022) * 15);
   }
 
   // Towering Pahadi Mountain Ranges & Tactical Sniper Ridges
   const mountainPeaks: [number, number, number, number][] = [
-    [900, -2300, 720, 128],     // Stalber Northern Mountain
-    [-2350, -300, 680, 118],    // Western Gorge Mountain
-    [1250, 80, 560, 98],        // Central-East Sniper Pahadi
-    [-900, 2150, 650, 112],     // Southern Sosnovka Cliff Peak
-    [-1950, -2350, 760, 136],   // North-West Alpine Range
+    [820, -1950, 620, 122],
+    [-2000, -260, 590, 114],
+    [1120, 80, 510, 96],
+    [-780, 1850, 580, 108],
+    [-1680, -1980, 660, 130],
   ];
   for (let m = 0; m < mountainPeaks.length; m++) {
     const [mx, mz, mRad, mHeight] = mountainPeaks[m];
@@ -108,18 +123,23 @@ export function getTerrainHeight(x: number, z: number): number {
     h -= riverBlend * riverBlend * 34;
   }
 
-  if (radial > 0.84) {
-    const coast = (radial - 0.84) / 0.16;
+  if (radial > 0.89) {
+    const coast = (radial - 0.89) / 0.11;
     h -= coast * coast * 62;
   }
 
   return h;
 }
 
+const BRIDGE_X_MIN = 145 * WORLD_SCALE;
+const BRIDGE_X_MAX = 175 * WORLD_SCALE;
+const BRIDGE_Z_MIN = 1040 * WORLD_SCALE;
+const BRIDGE_Z_MAX = 1440 * WORLD_SCALE;
+
 export function getWalkableHeight(x: number, z: number): number {
   const terrainH = getTerrainHeight(x, z);
-  if (x >= 145 && x <= 175 && z >= 1040 && z <= 1440) {
-    const t = (z - 1040) / 400;
+  if (x >= BRIDGE_X_MIN && x <= BRIDGE_X_MAX && z >= BRIDGE_Z_MIN && z <= BRIDGE_Z_MAX) {
+    const t = (z - BRIDGE_Z_MIN) / (BRIDGE_Z_MAX - BRIDGE_Z_MIN);
     const arch = Math.sin(t * Math.PI) * 5.8;
     const deckY = 11.0 + arch;
     return Math.max(terrainH, deckY);
@@ -128,7 +148,7 @@ export function getWalkableHeight(x: number, z: number): number {
 }
 
 export function isWaterAt(x: number, z: number): boolean {
-  if (x >= 145 && x <= 175 && z >= 1040 && z <= 1440) return false;
+  if (x >= BRIDGE_X_MIN && x <= BRIDGE_X_MAX && z >= BRIDGE_Z_MIN && z <= BRIDGE_Z_MAX) return false;
   return getTerrainHeight(x, z) < WATER_LEVEL - 0.3;
 }
 
@@ -154,6 +174,10 @@ export function buildWorld(
   mapId: MapId = 'erangel'
 ): WorldBuildResult {
   const isSnow = mapId === 'snow';
+  const isLowEnd =
+    isSoftwareGl ||
+    (typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
   const worldGroup = new THREE.Group();
   scene.add(worldGroup);
 
@@ -217,8 +241,8 @@ export function buildWorld(
   terrainMesh.receiveShadow = !isSoftwareGl;
   worldGroup.add(terrainMesh);
 
-  // 2. Daytime River & Ocean Water Plane
-  const waterGeo = new THREE.PlaneGeometry(MAP_SIZE + 3800, MAP_SIZE + 3800, 1, 1);
+  // 2. Daytime River & Ocean Water Plane (wide enough to surround offshore Spawn Island)
+  const waterGeo = new THREE.PlaneGeometry(MAP_SIZE + 5600, MAP_SIZE + 5600, 1, 1);
   waterGeo.rotateX(-Math.PI / 2);
   const waterMat = new THREE.MeshStandardMaterial({
     map: textures.waterRipple,
@@ -233,6 +257,87 @@ export function buildWorld(
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.position.y = WATER_LEVEL;
   worldGroup.add(waterMesh);
+
+  // 2b. Dedicated Offshore Spawn Island (5-second waiting lobby for REAL players only, ZERO bots!)
+  const spawnIslandGroup = new THREE.Group();
+  spawnIslandGroup.position.set(SPAWN_ISLAND.x, 0, SPAWN_ISLAND.z);
+  const islRadius = SPAWN_ISLAND.radius + 22;
+  const islGeo = new THREE.PlaneGeometry(islRadius * 2.2, islRadius * 2.2, 48, 48);
+  islGeo.rotateX(-Math.PI / 2);
+  const islPos = islGeo.attributes.position as THREE.BufferAttribute;
+  const islColors = new Float32Array(islPos.count * 3);
+  const siSand = new THREE.Color(isSnow ? 0xcad6e0 : 0xe4cfa3);
+  const siGrass = new THREE.Color(isSnow ? 0xeef5fa : 0xb2cc8f);
+  const siTmp = new THREE.Color();
+  for (let i = 0; i < islPos.count; i++) {
+    const lx = islPos.getX(i);
+    const lz = islPos.getZ(i);
+    const ly = getTerrainHeight(SPAWN_ISLAND.x + lx, SPAWN_ISLAND.z + lz);
+    islPos.setY(i, ly);
+    if (ly < 3.4) siTmp.copy(siSand);
+    else siTmp.copy(siSand).lerp(siGrass, Math.min(1, (ly - 3.4) / 3.8));
+    islColors[i * 3] = siTmp.r;
+    islColors[i * 3 + 1] = siTmp.g;
+    islColors[i * 3 + 2] = siTmp.b;
+  }
+  islGeo.setAttribute('color', new THREE.BufferAttribute(islColors, 3));
+  islGeo.computeVertexNormals();
+  const islMesh = new THREE.Mesh(
+    islGeo,
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: isSnow ? textures.snowTerrain : textures.grassDetail,
+      normalMap: isSnow ? textures.snowNormal : textures.terrainNormal,
+      roughness: 0.9,
+      metalness: 0.02,
+    })
+  );
+  islMesh.receiveShadow = !isSoftwareGl;
+  spawnIslandGroup.add(islMesh);
+
+  // Spawn Island Helipad Ring + Tactical Shipping Containers + Crates
+  const padMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    map: textures.concreteWall,
+    roughness: 0.85,
+  });
+  const helipad = new THREE.Mesh(new THREE.CylinderGeometry(11, 11.5, 0.35, 32), padMat);
+  helipad.position.set(0, SPAWN_ISLAND.y + 0.14, 0);
+  const padRing = new THREE.Mesh(
+    new THREE.RingGeometry(8.5, 9.5, 32),
+    new THREE.MeshBasicMaterial({ color: 0xf59e0b, side: THREE.DoubleSide })
+  );
+  padRing.rotation.x = -Math.PI / 2;
+  padRing.position.set(0, SPAWN_ISLAND.y + 0.35, 0);
+  spawnIslandGroup.add(helipad, padRing);
+
+  const contSpecs: [number, number, number, number, number][] = [
+    [-16, -10, 0x991b1b, 0.2, 1],
+    [17, -11, 0x1e3a8a, -0.35, 1],
+    [16, 12, 0x3f6212, 0.5, 1],
+    [-15, 14, 0xb45309, -0.15, 1],
+  ];
+  contSpecs.forEach(([ox, oz, color, ry]) => {
+    const cMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(8.4, 3.2, 3.2),
+      new THREE.MeshStandardMaterial({ color, map: textures.metalHangar, roughness: 0.58, metalness: 0.48 })
+    );
+    const cy = getTerrainHeight(SPAWN_ISLAND.x + ox, SPAWN_ISLAND.z + oz);
+    cMesh.position.set(ox, cy + 1.6, oz);
+    cMesh.rotation.y = ry;
+    cMesh.castShadow = !isSoftwareGl;
+    spawnIslandGroup.add(cMesh);
+    colliders.push({
+      minX: SPAWN_ISLAND.x + ox - 3.6,
+      maxX: SPAWN_ISLAND.x + ox + 3.6,
+      minZ: SPAWN_ISLAND.z + oz - 3.2,
+      maxZ: SPAWN_ISLAND.z + oz + 3.2,
+      minY: cy,
+      maxY: cy + 3.3,
+    });
+  });
+
+  worldGroup.add(spawnIslandGroup);
 
   // 3. Cracked Asphalt Highways & Mud / Snow-dusted Roads
   const roadMat = new THREE.MeshStandardMaterial({
@@ -258,13 +363,17 @@ export function buildWorld(
   });
 
   const buildRoadStrip = (
-    x1: number,
-    z1: number,
-    x2: number,
-    z2: number,
+    ox1: number,
+    oz1: number,
+    ox2: number,
+    oz2: number,
     width = 20,
     isMud = false
   ) => {
+    const x1 = ox1 * WORLD_SCALE;
+    const z1 = oz1 * WORLD_SCALE;
+    const x2 = ox2 * WORLD_SCALE;
+    const z2 = oz2 * WORLD_SCALE;
     const dist = Math.hypot(x2 - x1, z2 - z1);
     const steps = Math.max(10, Math.floor(dist / 36));
     const angle = Math.atan2(x2 - x1, z2 - z1);
@@ -276,7 +385,7 @@ export function buildWorld(
       const mz = THREE.MathUtils.lerp(z1, z2, (t0 + t1) * 0.5);
       if (getTerrainHeight(mx, mz) < 1.2) continue;
       const segLen = dist / steps + 1.6;
-      const seg = new THREE.Mesh(new THREE.BoxGeometry(width, 0.28, segLen), mat);
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(width * 0.88, 0.28, segLen), mat);
       seg.position.set(mx, getTerrainHeight(mx, mz) + 0.14, mz);
       seg.rotation.y = angle;
       seg.receiveShadow = !isSoftwareGl;
@@ -311,50 +420,53 @@ export function buildWorld(
     metalness: 0.05,
   });
 
+  const bxCenter = 160 * WORLD_SCALE;
   const bridgeSegs = 14;
   for (let i = 0; i < bridgeSegs; i++) {
-    const z0 = 1040 + (i / bridgeSegs) * 400;
-    const z1 = 1040 + ((i + 1) / bridgeSegs) * 400;
+    const z0 = BRIDGE_Z_MIN + (i / bridgeSegs) * (BRIDGE_Z_MAX - BRIDGE_Z_MIN);
+    const z1 = BRIDGE_Z_MIN + ((i + 1) / bridgeSegs) * (BRIDGE_Z_MAX - BRIDGE_Z_MIN);
     const zm = (z0 + z1) * 0.5;
-    const y0 = getWalkableHeight(160, z0);
-    const y1 = getWalkableHeight(160, z1);
+    const y0 = getWalkableHeight(bxCenter, z0);
+    const y1 = getWalkableHeight(bxCenter, z1);
     const ym = (y0 + y1) * 0.5;
     const pitch = Math.atan2(y1 - y0, z1 - z0);
+    const segLen = (BRIDGE_Z_MAX - BRIDGE_Z_MIN) / bridgeSegs + 2.2;
 
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(30, 1.2, 32), roadMat);
-    deck.position.set(160, ym - 0.6, zm);
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(26, 1.2, segLen), roadMat);
+    deck.position.set(bxCenter, ym - 0.6, zm);
     deck.rotation.x = -pitch;
     deck.receiveShadow = !isSoftwareGl;
     bridgeGroup.add(deck);
 
-    [-14.3, 14.3].forEach((rx) => {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.45, 32), steelMat);
-      rail.position.set(160 + rx, ym + 0.72, zm);
+    [-12.3, 12.3].forEach((rx) => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.45, segLen), steelMat);
+      rail.position.set(bxCenter + rx, ym + 0.72, zm);
       rail.rotation.x = -pitch;
       bridgeGroup.add(rail);
     });
 
     if (i % 3 === 1) {
-      [-10.5, 10.5].forEach((px) => {
-        const pier = new THREE.Mesh(new THREE.BoxGeometry(2.8, 28, 2.8), concreteMat);
-        pier.position.set(160 + px, ym - 14, zm);
+      [-9.0, 9.0].forEach((px) => {
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(2.4, 28, 2.4), concreteMat);
+        pier.position.set(bxCenter + px, ym - 14, zm);
         bridgeGroup.add(pier);
       });
     }
 
     if (i >= 2 && i <= 11) {
-      [-14.1, 14.1].forEach((tx) => {
+      [-12.1, 12.1].forEach((tx) => {
         const post = new THREE.Mesh(new THREE.BoxGeometry(0.95, 10.0, 0.95), steelMat);
-        post.position.set(160 + tx, ym + 4.9, zm);
+        post.position.set(bxCenter + tx, ym + 4.9, zm);
         bridgeGroup.add(post);
       });
-      const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(29.2, 0.95, 0.95), steelMat);
-      crossBeam.position.set(160, ym + 9.8, zm);
+      const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(25.2, 0.95, 0.95), steelMat);
+      crossBeam.position.set(bxCenter, ym + 9.8, zm);
       bridgeGroup.add(crossBeam);
     }
   }
-  [1140, 1240, 1340].forEach((cz, idx) => {
-    const cx = idx % 2 === 0 ? 154 : 166;
+  [1140, 1240, 1340].forEach((oz, idx) => {
+    const cx = (idx % 2 === 0 ? 154 : 166) * WORLD_SCALE;
+    const cz = oz * WORLD_SCALE;
     const cy = getWalkableHeight(cx, cz);
     const crate = new THREE.Mesh(
       new THREE.BoxGeometry(3.2, 2.1, 4.8),
@@ -468,12 +580,20 @@ export function buildWorld(
     const id = `loot_${lootCounter}`;
     const kind: ForcedLootKind | null = forced === true ? 'weapon' : forced || null;
 
-    if (kind === 'weapon' || (!kind && r < 0.34)) {
+    if (kind === 'weapon' || (!kind && r < 0.42)) {
+      // ALL 7 requested guns spawned generously inside houses: M416, AKM, KAR98K, SCAR-L, DP-28, P90, UZI
       const pool: WeaponId[] =
         tier === 'high'
-          ? ['m416', 'scarl', 'akm', 'awm', 'ump', 'pistol', 'grenade']
-          : ['m416', 'scarl', 'akm', 'ump', 'pistol', 'pan', 'grenade'];
+          ? ['m416', 'akm', 'kar98', 'scarl', 'dp28', 'p90', 'uzi', 'awm', 'grenade']
+          : ['m416', 'akm', 'kar98', 'scarl', 'dp28', 'p90', 'uzi', 'pistol', 'pan', 'grenade'];
       const wId = pool[Math.floor(hash2(x + 3 + lootCounter, z + 7) * pool.length)];
+      const weaponLabels: Partial<Record<WeaponId, string>> = {
+        scarl: 'SCAR-L',
+        kar98: 'KAR98K',
+        dp28: 'DP-28',
+        p90: 'P90',
+        uzi: 'UZI',
+      };
       lootItems.push({
         id,
         x,
@@ -481,13 +601,17 @@ export function buildWorld(
         z,
         category: 'weapon',
         weaponId: wId,
-        label: wId === 'scarl' ? 'SCAR-L' : wId.toUpperCase(),
+        label: weaponLabels[wId] || wId.toUpperCase(),
         pickedUp: false,
       });
       const ammoMap: Record<WeaponId, '556' | '762' | '300mag' | '45acp' | '9mm' | 'none'> = {
         m416: '556',
         scarl: '556',
         akm: '762',
+        kar98: '762',
+        dp28: '762',
+        p90: '9mm',
+        uzi: '9mm',
         awm: '300mag',
         ump: '45acp',
         pistol: '9mm',
@@ -504,12 +628,12 @@ export function buildWorld(
           z: z + 0.5,
           category: 'ammo',
           ammoType: aType,
-          amount: aType === '300mag' ? 15 : 45,
+          amount: aType === '300mag' ? 15 : aType === '9mm' ? 60 : 45,
           label: `${aType.toUpperCase()} Ammo`,
           pickedUp: false,
         });
       }
-    } else if (kind === 'scope' || (!kind && r < 0.48)) {
+    } else if (kind === 'scope' || (!kind && r < 0.52)) {
       const scopes: ScopeLevel[] = tier === 'high' ? [2, 4, 8] : [2, 4];
       const sc = scopes[Math.floor(hash2(x + 5 + lootCounter, z + 11) * scopes.length)];
       lootItems.push({
@@ -534,16 +658,17 @@ export function buildWorld(
         label: gType === 'vertical' ? 'Vertical Grip' : 'Angled Grip',
         pickedUp: false,
       });
-    } else if (kind === 'medkit' || (!kind && r < 0.76)) {
+    } else if (kind === 'medkit' || (!kind && r < 0.8)) {
+      // ALL 4 requested health items inside houses: Med Kit, First Aid Kit, Syringe Injection, Bandage
       const mr = hash2(x * 1.1 + lootCounter, z * 1.7);
-      if (kind === 'medkit' || mr < 0.34) {
-        lootItems.push({ id, x, y, z, category: 'medkit', amount: 1, label: 'Medkit', pickedUp: false });
-      } else if (mr < 0.62) {
+      if (mr < 0.25) {
+        lootItems.push({ id, x, y, z, category: 'medkit', amount: 1, label: 'Med Kit', pickedUp: false });
+      } else if (mr < 0.5) {
         lootItems.push({ id, x, y, z, category: 'firstaid', amount: 1, label: 'First Aid Kit', pickedUp: false });
-      } else if (mr < 0.82) {
-        lootItems.push({ id, x, y, z, category: 'bandage', amount: 3, label: 'Bandages x3', pickedUp: false });
+      } else if (mr < 0.74) {
+        lootItems.push({ id, x, y, z, category: 'syringe', amount: 1, label: 'Adrenaline Syringe', pickedUp: false });
       } else {
-        lootItems.push({ id, x, y, z, category: 'energy', amount: 1, label: 'Energy Drink', pickedUp: false });
+        lootItems.push({ id, x, y, z, category: 'bandage', amount: 3, label: 'Bandage x3', pickedUp: false });
       }
     } else if (kind === 'backpack' || (!kind && r < 0.91)) {
       const ar = hash2(x * 2.1 + lootCounter, z * 0.9);
@@ -585,26 +710,34 @@ export function buildWorld(
   };
 
   const createHouse = (
-    cx: number,
-    cz: number,
+    rawCx: number,
+    rawCz: number,
     baseW: number,
     baseD: number,
     baseH: number,
     rotY: number,
     style: 'brick' | 'concrete' | 'hangar',
-    tier: 'high' | 'medium' | 'low'
+    tier: 'high' | 'medium' | 'low',
+    storyOverride?: 1 | 2 | 3
   ) => {
+    const cx = rawCx * WORLD_SCALE;
+    const cz = rawCz * WORLD_SCALE;
     const baseY = getTerrainHeight(cx, cz);
     if (baseY < 1.5) return;
 
-    const isTwoStory = style !== 'hangar';
-    const w = isTwoStory ? Math.max(22, baseW * 1.38) : baseW;
-    const d = isTwoStory ? Math.max(19, baseD * 1.38) : baseD;
-    const h1 = isTwoStory ? 4.2 : baseH;
+    const stories: 1 | 2 | 3 =
+      style === 'hangar' ? 1 : storyOverride ?? 2;
+    const isMultiStory = stories >= 2;
+    const isThreeStory = stories === 3;
+    const w = isMultiStory ? Math.max(24, baseW * 1.45) : baseW;
+    const d = isMultiStory ? Math.max(21, baseD * 1.45) : baseD;
+    const h1 = isMultiStory ? 4.8 : baseH;
+    const h2 = 4.6;
+    const h3 = 4.6;
     const floor1Y = 0.58;
-    const floor2Y = floor1Y + h1; // 4.78m above baseY
-    const h2 = 4.2;
-    const totalH = isTwoStory ? h1 + h2 : baseH;
+    const floor2Y = floor1Y + h1; // 5.38m above baseY (huge headroom for 1.78m player)
+    const floor3Y = floor2Y + h2; // 9.98m above baseY
+    const totalH = isThreeStory ? h1 + h2 + h3 : isMultiStory ? h1 + h2 : baseH;
 
     const bGroup = new THREE.Group();
     bGroup.position.set(cx, baseY, cz);
@@ -688,8 +821,8 @@ export function buildWorld(
             : tileMat;
     const interiorFloorMat = style === 'concrete' ? marbleMat : woodFloorMat;
     const wallT = 0.65;
-    const doorW = 2.95;
-    const doorH = 3.05;
+    const doorW = 3.2;
+    const doorH = 3.2;
 
     // Ground Foundation & Smooth Marble Porch Entry Ramp
     const foundation = new THREE.Mesh(new THREE.BoxGeometry(w + 1.2, 0.55, d + 1.2), marbleMat);
@@ -701,7 +834,7 @@ export function buildWorld(
     step.position.set(0, 0.17, d * 0.5 + 0.95);
     bGroup.add(step);
 
-    if (isTwoStory) {
+    if (isMultiStory) {
       const innerFloor = new THREE.Mesh(new THREE.BoxGeometry(w - 0.8, 0.08, d - 0.8), interiorFloorMat);
       innerFloor.position.y = floor1Y - 0.03;
       innerFloor.receiveShadow = !isSoftwareGl;
@@ -817,67 +950,40 @@ export function buildWorld(
     addWall(-w * 0.5 + wallT * 0.5, floor1Y + totalH * 0.5, 0, wallT, totalH, d - wallT * 2);
     addWall(w * 0.5 - wallT * 0.5, floor1Y + totalH * 0.5, 0, wallT, totalH, d - wallT * 2);
 
-    if (isTwoStory) {
-      // Front wall: doorway downstairs + solid wall upstairs above doorway
+    if (isMultiStory) {
+      // Front wall: wide doorway downstairs + tall walls upstairs
       addDoorwayWallSpan(-w * 0.5, w * 0.5, d * 0.5 - wallT * 0.5, floor1Y, h1, true, true);
       addWall(0, floor2Y + h2 * 0.5, d * 0.5 - wallT * 0.5, w, h2, wallT);
-
-      // Interior Staircase along the left interior side leading to Upstairs Room
-      const stairW = 2.9;
-      const stairX0 = -w * 0.5 + wallT + 0.12;
-      const stairX1 = stairX0 + stairW;
-      const stairMidX = (stairX0 + stairX1) * 0.5;
-      const stairZStart = d * 0.27;
-      const stairZEnd = -d * 0.28;
-      const stepCount = 14;
-
-      for (let s = 0; s < stepCount; s++) {
-        const t = (s + 0.5) / stepCount;
-        const stepZ = THREE.MathUtils.lerp(stairZStart, stairZEnd, t);
-        const stepTopY = THREE.MathUtils.lerp(floor1Y, floor2Y, (s + 1) / stepCount);
-        const stepDepth = (stairZStart - stairZEnd) / stepCount + 0.08;
-        const stepH = stepTopY - floor1Y;
-        const stepMesh = new THREE.Mesh(new THREE.BoxGeometry(stairW, stepH, stepDepth), marbleMat);
-        stepMesh.position.set(stairMidX, floor1Y + stepH * 0.5, stepZ);
-        stepMesh.castShadow = !isSoftwareGl;
-        stepMesh.receiveShadow = !isSoftwareGl;
-        bGroup.add(stepMesh);
+      if (isThreeStory) {
+        addWall(0, floor3Y + h3 * 0.5, d * 0.5 - wallT * 0.5, w, h3, wallT);
       }
 
-      // Staircase inclined handrail on inner side
-      const runLen = stairZStart - stairZEnd;
-      const riseLen = floor2Y - floor1Y;
-      const railLen = Math.hypot(runLen, riseLen);
-      const railPitch = Math.atan2(riseLen, runLen);
-      const stairRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, railLen), trimMat);
-      stairRail.position.set(stairX1 + 0.04, (floor1Y + floor2Y) * 0.5 + 0.95, (stairZStart + stairZEnd) * 0.5);
-      stairRail.rotation.x = railPitch;
-      bGroup.add(stairRail);
-
-      // Walkable sloped ramp surface for the staircase
-      addLocalSurface(stairX0, stairX1 + 0.15, stairZStart + 0.35, stairZEnd - 0.15, floor1Y, floor2Y, 'z');
-
-      // 2nd Floor Slab split around the stairwell cutout
-      const holeMinX = -w * 0.5 + wallT;
-      const holeMaxX = stairX1 + 0.22;
-      const holeMinZ = stairZEnd - 0.05;
-      const holeMaxZ = stairZStart + 0.75;
       const slabT = 0.38;
+      const stairW = 3.0;
+      const stairZStart = d * 0.27;
+      const stairZEnd = -d * 0.28;
+      const stepCount = 15;
 
-      const addFloorSlab = (fx0: number, fx1: number, fz0: number, fz1: number) => {
+      const addFloorSlabAt = (
+        fx0: number,
+        fx1: number,
+        fz0: number,
+        fz1: number,
+        fy: number
+      ) => {
         const sw = fx1 - fx0;
         const sd = fz1 - fz0;
         if (sw < 0.4 || sd < 0.4) return;
         const fcx = (fx0 + fx1) * 0.5;
         const fcz = (fz0 + fz1) * 0.5;
         const slabMesh = new THREE.Mesh(new THREE.BoxGeometry(sw, slabT, sd), marbleMat);
-        slabMesh.position.set(fcx, floor2Y - slabT * 0.5, fcz);
+        slabMesh.position.set(fcx, fy - slabT * 0.5, fcz);
         slabMesh.castShadow = !isSoftwareGl;
         slabMesh.receiveShadow = !isSoftwareGl;
         bGroup.add(slabMesh);
 
         const woodCap = new THREE.Mesh(new THREE.BoxGeometry(sw - 0.05, 0.04, sd - 0.05), interiorFloorMat);
-        woodCap.position.set(fcx, floor2Y - 0.01, fcz);
+        woodCap.position.set(fcx, fy - 0.01, fcz);
         woodCap.receiveShadow = !isSoftwareGl;
         bGroup.add(woodCap);
 
@@ -889,37 +995,116 @@ export function buildWorld(
           maxX: wx + rx * 0.5,
           minZ: wz - rz * 0.5,
           maxZ: wz + rz * 0.5,
-          minY: baseY + floor2Y - slabT,
-          maxY: baseY + floor2Y,
+          minY: baseY + fy - slabT,
+          maxY: baseY + fy,
           isFloor: true,
         });
-        addLocalSurface(fx0, fx1, fz0, fz1, floor2Y, floor2Y);
+        addLocalSurface(fx0, fx1, fz0, fz1, fy, fy);
       };
 
-      // Right main 2nd-floor deck + Back stair landing + Front-left balcony area
-      addFloorSlab(holeMaxX, w * 0.5 - wallT * 0.5, -d * 0.5 + wallT * 0.5, d * 0.5 - wallT * 0.5);
-      addFloorSlab(holeMinX, holeMaxX, -d * 0.5 + wallT * 0.5, holeMinZ);
-      addFloorSlab(holeMinX, holeMaxX, holeMaxZ, d * 0.5 - wallT * 0.5);
+      const buildStaircase = (x0: number, x1: number, yFrom: number, yTo: number, railOnRight: boolean) => {
+        const midX = (x0 + x1) * 0.5;
+        for (let s = 0; s < stepCount; s++) {
+          const t = (s + 0.5) / stepCount;
+          const stepZ = THREE.MathUtils.lerp(stairZStart, stairZEnd, t);
+          const stepTopY = THREE.MathUtils.lerp(yFrom, yTo, (s + 1) / stepCount);
+          const stepDepth = (stairZStart - stairZEnd) / stepCount + 0.08;
+          const stepH = stepTopY - yFrom;
+          const stepMesh = new THREE.Mesh(new THREE.BoxGeometry(stairW, stepH, stepDepth), marbleMat);
+          stepMesh.position.set(midX, yFrom + stepH * 0.5, stepZ);
+          stepMesh.castShadow = !isSoftwareGl;
+          stepMesh.receiveShadow = !isSoftwareGl;
+          bGroup.add(stepMesh);
+        }
 
-      // Safety railing around stairwell opening upstairs
+        const runLen = stairZStart - stairZEnd;
+        const riseLen = yTo - yFrom;
+        const railLen = Math.hypot(runLen, riseLen);
+        const railPitch = Math.atan2(riseLen, runLen);
+        const railX = railOnRight ? x1 + 0.04 : x0 - 0.04;
+        const stairRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, railLen), trimMat);
+        stairRail.position.set(railX, (yFrom + yTo) * 0.5 + 0.95, (stairZStart + stairZEnd) * 0.5);
+        stairRail.rotation.x = railPitch;
+        bGroup.add(stairRail);
+
+        addLocalSurface(x0 - 0.05, x1 + 0.05, stairZStart + 0.35, stairZEnd - 0.15, yFrom, yTo, 'z');
+      };
+
+      // Staircase 1 (Floor 1 -> Floor 2) along LEFT wall
+      const stairX0 = -w * 0.5 + wallT + 0.12;
+      const stairX1 = stairX0 + stairW;
+      buildStaircase(stairX0, stairX1, floor1Y, floor2Y, true);
+
+      const holeMinX = -w * 0.5 + wallT;
+      const holeMaxX = stairX1 + 0.24;
+      const holeMinZ = stairZEnd - 0.05;
+      const holeMaxZ = stairZStart + 0.78;
+
+      // 2nd Floor Slab split around Stairwell 1
+      addFloorSlabAt(holeMaxX, w * 0.5 - wallT * 0.5, -d * 0.5 + wallT * 0.5, d * 0.5 - wallT * 0.5, floor2Y);
+      addFloorSlabAt(holeMinX, holeMaxX, -d * 0.5 + wallT * 0.5, holeMinZ, floor2Y);
+      addFloorSlabAt(holeMinX, holeMaxX, holeMaxZ, d * 0.5 - wallT * 0.5, floor2Y);
+
+      // Safety railing around Stairwell 1 on Floor 2
       addWall(holeMaxX + 0.08, floor2Y + 0.52, (holeMinZ + holeMaxZ) * 0.5, 0.16, 1.04, holeMaxZ - holeMinZ);
       addWall((holeMinX + holeMaxX) * 0.5, floor2Y + 0.52, holeMaxZ + 0.08, holeMaxX - holeMinX, 1.04, 0.16);
 
-      // Ground floor & Upstairs interior partition walls (leaving stair lane clear!)
-      addDoorwayWallSpan(holeMaxX + 0.25, w * 0.5 - wallT, -0.6, floor1Y, h1 - slabT, true, false);
-      addDoorwayWallSpan(holeMaxX + 0.25, w * 0.5 - wallT, -0.6, floor2Y, h2, true, false);
+      // Staircase 2 (Floor 2 -> Floor 3) along RIGHT wall (for Triple-Story houses!)
+      let hole2MinX = w * 0.5 - wallT;
+      if (isThreeStory) {
+        const stair2X1 = w * 0.5 - wallT - 0.12;
+        const stair2X0 = stair2X1 - stairW;
+        buildStaircase(stair2X0, stair2X1, floor2Y, floor3Y, false);
+
+        hole2MinX = stair2X0 - 0.24;
+        const hole2MaxX = w * 0.5 - wallT;
+
+        // 3rd Floor Slab split around Stairwell 2
+        addFloorSlabAt(-w * 0.5 + wallT * 0.5, hole2MinX, -d * 0.5 + wallT * 0.5, d * 0.5 - wallT * 0.5, floor3Y);
+        addFloorSlabAt(hole2MinX, hole2MaxX, -d * 0.5 + wallT * 0.5, holeMinZ, floor3Y);
+        addFloorSlabAt(hole2MinX, hole2MaxX, holeMaxZ, d * 0.5 - wallT * 0.5, floor3Y);
+
+        // Safety railing around Stairwell 2 on Floor 3
+        addWall(hole2MinX - 0.08, floor3Y + 0.52, (holeMinZ + holeMaxZ) * 0.5, 0.16, 1.04, holeMaxZ - holeMinZ);
+        addWall((hole2MinX + hole2MaxX) * 0.5, floor3Y + 0.52, holeMaxZ + 0.08, hole2MaxX - hole2MinX, 1.04, 0.16);
+      }
+
+      // Interior partition walls (cleanly between stairwells so player never gets stuck)
+      const partMaxX = isThreeStory ? hole2MinX - 0.3 : w * 0.5 - wallT;
+      if (partMaxX - (holeMaxX + 0.3) > 4.2) {
+        addDoorwayWallSpan(holeMaxX + 0.3, partMaxX, -0.6, floor1Y, h1 - slabT, true, false);
+        addDoorwayWallSpan(holeMaxX + 0.3, partMaxX, -0.6, floor2Y, h2 - (isThreeStory ? slabT : 0), true, false);
+        if (isThreeStory) {
+          addDoorwayWallSpan(holeMaxX + 0.3, partMaxX, -0.6, floor3Y, h3, true, false);
+        }
+      }
     } else {
       addDoorwayWallSpan(-w * 0.5, w * 0.5, d * 0.5 - wallT * 0.5, 0.52, baseH, false, true);
     }
 
-    // High-Graphic Roof & Marble/Tile Architectural Trim
+    // High-Graphic Roof & Ceiling Collider (prevents camera clipping through roofs)
     const roofY = floor1Y + totalH;
+    const registerRoofCollider = (ry: number, thick: number) => {
+      const [rwx, rwz] = localToWorld(0, 0);
+      const rx = Math.abs((w + 1.1) * cos) + Math.abs((d + 1.1) * sin);
+      const rz = Math.abs((w + 1.1) * sin) + Math.abs((d + 1.1) * cos);
+      colliders.push({
+        minX: rwx - rx * 0.5,
+        maxX: rwx + rx * 0.5,
+        minZ: rwz - rz * 0.5,
+        maxZ: rwz + rz * 0.5,
+        minY: baseY + ry - thick * 0.5,
+        maxY: baseY + ry + thick * 0.5,
+        isFloor: true,
+      });
+    };
+
     if (style === 'brick') {
       const slab = new THREE.Mesh(new THREE.BoxGeometry(w + 1.1, 0.55, d + 1.1), marbleMat);
       slab.position.y = roofY + 0.26;
       slab.castShadow = !isSoftwareGl;
       slab.receiveShadow = !isSoftwareGl;
-      const pitched = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.72, 3.2, 4), roofWeatheredMat);
+      const pitched = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.72, isThreeStory ? 3.5 : 3.2, 4), roofWeatheredMat);
       pitched.rotation.y = Math.PI / 4;
       pitched.scale.set(w / Math.max(w, d), 1, d / Math.max(w, d));
       pitched.position.y = roofY + 2.05;
@@ -928,6 +1113,7 @@ export function buildWorld(
       chimney.position.set(w * 0.28, roofY + 2.4, -d * 0.22);
       chimney.castShadow = !isSoftwareGl;
       bGroup.add(slab, pitched, chimney);
+      registerRoofCollider(roofY + 0.26, 0.55);
     } else if (style === 'hangar') {
       const arch = new THREE.Mesh(
         new THREE.CylinderGeometry(w * 0.5, w * 0.5, d, 14, 1, false, 0, Math.PI),
@@ -951,41 +1137,46 @@ export function buildWorld(
       const vent = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.2, 1.9), steelMat);
       vent.position.set(-w * 0.22, roofY + 1.15, -d * 0.15);
       bGroup.add(flatRoof, parapet, vent);
+      registerRoofCollider(roofY + 0.32, 0.65);
     }
 
-    // Ground Floor + Upstairs Interior Furniture
+    // Ground Floor + Upstairs (2nd & 3rd Floor) Interior Furniture
     const addFurnitureSet = (fy: number) => {
-      const tableTop = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.16, 1.35), marbleMat);
-      tableTop.position.set(w * 0.28, fy + 0.86, -d * 0.28);
-      const tableLegL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.86, 1.1), trimMat);
-      tableLegL.position.set(w * 0.28 - 1.1, fy + 0.43, -d * 0.28);
-      const tableLegR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.86, 1.1), trimMat);
-      tableLegR.position.set(w * 0.28 + 1.1, fy + 0.43, -d * 0.28);
-      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.65, 1.25, 1.65), woodMat);
-      crate.position.set(w * 0.3, fy + 0.625, d * 0.26);
-      const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.52, 1.45), woodMat);
-      bedFrame.position.set(w * 0.04, fy + 0.26, -d * 0.3);
+      const fx = isThreeStory ? 0.12 : w * 0.24;
+      const tableTop = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.16, 1.3), marbleMat);
+      tableTop.position.set(fx, fy + 0.86, -d * 0.28);
+      const tableLegL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.86, 1.05), trimMat);
+      tableLegL.position.set(fx - 1.0, fy + 0.43, -d * 0.28);
+      const tableLegR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.86, 1.05), trimMat);
+      tableLegR.position.set(fx + 1.0, fy + 0.43, -d * 0.28);
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.2, 1.55), woodMat);
+      crate.position.set(fx + 1.8, fy + 0.6, d * 0.26);
+      const bedFrame = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.52, 1.4), woodMat);
+      bedFrame.position.set(fx - 2.1, fy + 0.26, -d * 0.3);
       bGroup.add(tableTop, tableLegL, tableLegR, crate, bedFrame);
     };
     addFurnitureSet(floor1Y);
-    if (isTwoStory) addFurnitureSet(floor2Y);
+    if (isMultiStory) addFurnitureSet(floor2Y);
+    if (isThreeStory) addFurnitureSet(floor3Y);
 
-    // Architectural Windows on Ground Floor AND Upstairs
-    if (isTwoStory) {
-      const winLevels = [floor1Y + 2.2, floor2Y + 2.2];
+    // Architectural Windows on Ground, 2nd AND 3rd Floors
+    if (isMultiStory) {
+      const winLevels = isThreeStory
+        ? [floor1Y + 2.4, floor2Y + 2.4, floor3Y + 2.4]
+        : [floor1Y + 2.4, floor2Y + 2.4];
       winLevels.forEach((wy) => {
         [-w * 0.26, w * 0.26].forEach((wx) => {
-          const frame = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.85, 0.2), trimMat);
+          const frame = new THREE.Mesh(new THREE.BoxGeometry(2.7, 1.95, 0.2), trimMat);
           frame.position.set(wx, wy, -d * 0.5 - 0.02);
-          const glass = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.45, 0.24), windowGlassMat);
+          const glass = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.55, 0.24), windowGlassMat);
           glass.position.set(wx, wy, -d * 0.5 - 0.02);
-          const sill = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.18, 0.42), marbleMat);
-          sill.position.set(wx, wy - 0.96, -d * 0.5 - 0.12);
+          const sill = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.18, 0.42), marbleMat);
+          sill.position.set(wx, wy - 1.0, -d * 0.5 - 0.12);
           bGroup.add(frame, glass, sill);
 
-          const fFrame = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.75, 0.2), trimMat);
+          const fFrame = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.85, 0.2), trimMat);
           fFrame.position.set(wx, wy, d * 0.5 + 0.02);
-          const fGlass = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.35, 0.24), windowGlassMat);
+          const fGlass = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.45, 0.24), windowGlassMat);
           fGlass.position.set(wx, wy, d * 0.5 + 0.02);
           bGroup.add(fFrame, fGlass);
         });
@@ -1020,20 +1211,31 @@ export function buildWorld(
     }
 
     // Upstairs Room Loot (guaranteed Gun + Ammo, Backpack/Armor, Meds/Scope/Grip!)
-    if (isTwoStory) {
+    if (isMultiStory) {
       const upstairsSpots: [number, number, ForcedLootKind | undefined][] = [
-        [w * 0.2, -d * 0.24, 'weapon'],
-        [w * 0.18, d * 0.22, 'backpack'],
-        [-w * 0.15, -d * 0.36, undefined],
+        [0.0, -d * 0.24, 'weapon'],
+        [0.18, d * 0.22, 'backpack'],
+        [-w * 0.12, -d * 0.36, undefined],
       ];
       upstairsSpots.forEach(([ux, uz, forceKind]) => {
         const [wx, wz] = localToWorld(ux, uz);
         addLootSpot(wx, baseY + floor2Y + 0.06, wz, tier, forceKind);
       });
     }
+    if (isThreeStory) {
+      const topSpots: [number, number, ForcedLootKind | undefined][] = [
+        [0.0, -d * 0.22, 'weapon'],
+        [-0.8, d * 0.2, 'scope'],
+        [0.9, d * 0.16, 'medkit'],
+      ];
+      topSpots.forEach(([tx, tz, forceKind]) => {
+        const [wx, wz] = localToWorld(tx, tz);
+        addLootSpot(wx, baseY + floor3Y + 0.06, wz, tier, forceKind);
+      });
+    }
   };
 
-  // --- POCHINKI CITY (-430, -210): 18 Dense Clustered Houses ---
+  // --- POCHINKI CITY (-430, -210): 18 Dense Double & Triple Story Houses ---
   const pochinkiLayout = [
     [-745, -420, 15, 13, 6.2, 0],
     [-700, -420, 15, 13, 6.4, 0],
@@ -1054,15 +1256,15 @@ export function buildWorld(
     [-650, -485, 16, 13, 6.6, 0],
     [-650, -155, 16, 13, 6.6, Math.PI],
   ];
-  pochinkiLayout.forEach(([x, z, w, d, h, rot]) => {
-    createHouse(x + 220, z + 110, w, d, h, rot, 'brick', 'high');
+  pochinkiLayout.forEach(([x, z, w, d, h, rot], idx) => {
+    createHouse(x + 220, z + 110, w, d, h, rot, 'brick', 'high', idx % 2 === 0 ? 3 : 2);
   });
 
-  // --- SCHOOL CAMPUS + APARTMENTS (640, -650): 11 Buildings ---
-  createHouse(640, -730, 36, 17, 8.8, 0, 'concrete', 'high');
-  createHouse(585, -650, 17, 30, 7.8, Math.PI / 2, 'concrete', 'high');
-  createHouse(695, -650, 17, 30, 7.8, -Math.PI / 2, 'concrete', 'high');
-  createHouse(640, -575, 26, 17, 7.4, Math.PI, 'concrete', 'high');
+  // --- SCHOOL CAMPUS (TRIPLE STORY) + APARTMENTS (MIX 2 & 3 STORY) ---
+  createHouse(640, -730, 36, 17, 8.8, 0, 'concrete', 'high', 3);
+  createHouse(585, -650, 17, 30, 7.8, Math.PI / 2, 'concrete', 'high', 3);
+  createHouse(695, -650, 17, 30, 7.8, -Math.PI / 2, 'concrete', 'high', 3);
+  createHouse(640, -575, 26, 17, 7.4, Math.PI, 'concrete', 'high', 3);
   [
     [890, -835, 0],
     [935, -835, 0],
@@ -1071,11 +1273,11 @@ export function buildWorld(
     [1090, -1030, -Math.PI / 2],
     [1090, -980, -Math.PI / 2],
     [1090, -930, -Math.PI / 2],
-  ].forEach(([ax, az, rot]) => {
-    createHouse(ax - 320, az + 330, 15, 13, 6.6, rot, 'brick', 'high');
+  ].forEach(([ax, az, rot], idx) => {
+    createHouse(ax - 320, az + 330, 15, 13, 6.6, rot, 'brick', 'high', idx % 2 === 0 ? 3 : 2);
   });
 
-  // --- GEORGOPOL PORT & APARTMENTS (-1570, 310): 12 Dense Buildings ---
+  // --- GEORGOPOL PORT & APARTMENTS (-1570, 310): Mix of 2 & 3 Story Buildings ---
   [
     [-2440, 380, 'concrete', 0],
     [-2395, 380, 'brick', 0],
@@ -1090,22 +1292,34 @@ export function buildWorld(
     [-2350, 540, 'brick', 0],
     [-2305, 540, 'concrete', 0],
   ].forEach(([gx, gz, style, rot]) => {
-    createHouse((gx as number) + 780, (gz as number) - 150, 16, 13, 6.4, rot as number, style as 'brick' | 'concrete' | 'hangar', 'high');
+    createHouse(
+      (gx as number) + 780,
+      (gz as number) - 150,
+      16,
+      13,
+      6.4,
+      rot as number,
+      style as 'brick' | 'concrete' | 'hangar',
+      'high',
+      style === 'concrete' ? 3 : 2
+    );
   });
 
-  // --- MILITARY BASE (160, 2240): Hangars & Barracks ---
-  createHouse(85, 2190, 26, 36, 8.4, 0, 'hangar', 'high');
-  createHouse(160, 2190, 26, 36, 8.4, 0, 'hangar', 'high');
-  createHouse(235, 2190, 26, 36, 8.4, 0, 'hangar', 'high');
-  createHouse(95, 2305, 18, 14, 6.4, Math.PI, 'concrete', 'high');
-  createHouse(160, 2305, 18, 14, 6.4, Math.PI, 'concrete', 'high');
-  createHouse(225, 2305, 18, 14, 6.4, Math.PI, 'concrete', 'high');
-  createHouse(105, 2105, 20, 14, 6.6, 0, 'concrete', 'high');
-  createHouse(215, 2105, 20, 14, 6.6, 0, 'concrete', 'high');
+  // --- MILITARY BASE (160, 2240): Hangars & 2/3-Story Barracks ---
+  createHouse(85, 2190, 26, 36, 8.4, 0, 'hangar', 'high', 1);
+  createHouse(160, 2190, 26, 36, 8.4, 0, 'hangar', 'high', 1);
+  createHouse(235, 2190, 26, 36, 8.4, 0, 'hangar', 'high', 1);
+  createHouse(95, 2305, 18, 14, 6.4, Math.PI, 'concrete', 'high', 2);
+  createHouse(160, 2305, 18, 14, 6.4, Math.PI, 'concrete', 'high', 3);
+  createHouse(225, 2305, 18, 14, 6.4, Math.PI, 'concrete', 'high', 2);
+  createHouse(105, 2105, 20, 14, 6.6, 0, 'concrete', 'high', 3);
+  createHouse(215, 2105, 20, 14, 6.6, 0, 'concrete', 'high', 2);
 
-  const radarBaseY = getTerrainHeight(305, 2245);
+  const radarX = 305 * WORLD_SCALE;
+  const radarZ = 2245 * WORLD_SCALE;
+  const radarBaseY = getTerrainHeight(radarX, radarZ);
   const radarTower = new THREE.Group();
-  radarTower.position.set(305, radarBaseY, 2245);
+  radarTower.position.set(radarX, radarBaseY, radarZ);
   const towerPillar = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 3.4, 38, 8), steelMat);
   towerPillar.position.y = 19;
   const radarDish = new THREE.Mesh(
@@ -1250,8 +1464,9 @@ export function buildWorld(
   shiftedClusters.forEach((cluster) => {
     cluster.items.forEach(([x, z, style, tier]) => {
       const rot = (compIdx % 4) * (Math.PI / 2);
+      const stories: 1 | 2 | 3 = style === 'hangar' ? 1 : compIdx % 3 === 0 ? 3 : 2;
       compIdx++;
-      createHouse(x + cluster.dx, z + cluster.dz, 15, 13, 6.0, rot, style, tier);
+      createHouse(x + cluster.dx, z + cluster.dz, 15, 13, 6.0, rot, style, tier, stories);
     });
   });
 
@@ -1306,9 +1521,10 @@ export function buildWorld(
 
   const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, maxTrees);
   const canopyInst = new THREE.InstancedMesh(canopyGeo, foliageMat, maxTrees);
-  trunkInst.castShadow = !isSoftwareGl;
-  canopyInst.castShadow = !isSoftwareGl;
-  canopyInst.receiveShadow = !isSoftwareGl;
+  trunkInst.castShadow = !isLowEnd;
+  // Disable alphaTest DoubleSide canopy shadow casting (major WebGL FPS bottleneck)
+  canopyInst.castShadow = false;
+  canopyInst.receiveShadow = !isLowEnd;
 
   const dummy = new THREE.Object3D();
   const fColor = new THREE.Color();
@@ -1330,25 +1546,25 @@ export function buildWorld(
     let tz: number;
     if (isForestCluster) {
       const ang = hash2(i * 1.7, 9.1) * Math.PI * 2;
-      const rad = Math.sqrt(hash2(3.3, i * 2.1)) * 840;
-      tx = -1840 + Math.cos(ang) * rad;
-      tz = -1170 + Math.sin(ang) * rad;
+      const rad = Math.sqrt(hash2(3.3, i * 2.1)) * 840 * WORLD_SCALE;
+      tx = -1840 * WORLD_SCALE + Math.cos(ang) * rad;
+      tz = -1170 * WORLD_SCALE + Math.sin(ang) * rad;
     } else {
-      tx = (hash2(i * 0.71, 13.7) - 0.5) * 6600;
-      tz = (hash2(19.3, i * 0.89) - 0.5) * 6600;
+      tx = (hash2(i * 0.71, 13.7) - 0.5) * 5400 * WORLD_SCALE;
+      tz = (hash2(19.3, i * 0.89) - 0.5) * 5400 * WORLD_SCALE;
     }
 
     const ty = getTerrainHeight(tx, tz);
     if (ty < 2.2) continue;
 
-    if (Math.hypot(tx + 60, tz + 720) < 55) continue;
-    if (Math.hypot(tx + 430, tz + 210) < 250) continue;
-    if (Math.hypot(tx - 640, tz + 650) < 210) continue;
-    if (Math.hypot(tx - 160, tz - 2240) < 260) continue;
-    if (Math.hypot(tx - 1640, tz + 1570) < 210) continue;
-    if (Math.hypot(tx + 1570, tz - 310) < 220) continue;
-    if (Math.hypot(tx + 215, tz + 1500) < 180) continue;
-    if (Math.abs(tx - 160) < 42 && tz > 1010 && tz < 1470) continue;
+    if (Math.hypot(tx + 60 * WORLD_SCALE, tz + 720 * WORLD_SCALE) < 42) continue;
+    if (Math.hypot(tx + 430 * WORLD_SCALE, tz + 210 * WORLD_SCALE) < 200) continue;
+    if (Math.hypot(tx - 640 * WORLD_SCALE, tz + 650 * WORLD_SCALE) < 165) continue;
+    if (Math.hypot(tx - 160 * WORLD_SCALE, tz - 2240 * WORLD_SCALE) < 200) continue;
+    if (Math.hypot(tx - 1640 * WORLD_SCALE, tz + 1570 * WORLD_SCALE) < 165) continue;
+    if (Math.hypot(tx + 1570 * WORLD_SCALE, tz - 310 * WORLD_SCALE) < 175) continue;
+    if (Math.hypot(tx + 215 * WORLD_SCALE, tz + 1500 * WORLD_SCALE) < 140) continue;
+    if (Math.abs(tx - 160 * WORLD_SCALE) < 34 && tz > 1010 * WORLD_SCALE && tz < 1470 * WORLD_SCALE) continue;
     if (isInsideHouse(tx, tz, 4)) continue;
 
     const sc = 0.9 + hash2(tx, tz) * 0.55;
@@ -1380,8 +1596,8 @@ export function buildWorld(
   canopyInst.computeBoundingSphere();
   worldGroup.add(trunkInst, canopyInst);
 
-  // 7. Instanced Weathered Mountain Boulders & Cliff Outcrops
-  const maxRocks = 520;
+  // 7. Instanced Weathered Mountain Boulders, Stones & Cliff Outcrops
+  const maxRocks = 700;
   const rockGeo = new THREE.DodecahedronGeometry(2.4, 1);
   const rockMat = new THREE.MeshStandardMaterial({
     color: isSnow ? 0xc0cbd6 : 0x918c83,
@@ -1392,12 +1608,12 @@ export function buildWorld(
     metalness: 0.04,
   });
   const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, maxRocks);
-  rockInst.castShadow = !isSoftwareGl;
+  rockInst.castShadow = !isLowEnd;
   rockInst.receiveShadow = !isSoftwareGl;
   let placedRocks = 0;
   for (let i = 0; i < maxRocks * 3 && placedRocks < maxRocks; i++) {
-    const rx = (hash2(i * 3.1, 2.7) - 0.5) * 6500;
-    const rz = (hash2(5.9, i * 4.3) - 0.5) * 6500;
+    const rx = (hash2(i * 3.1, 2.7) - 0.5) * 5300 * WORLD_SCALE;
+    const rz = (hash2(5.9, i * 4.3) - 0.5) * 5300 * WORLD_SCALE;
     const ry = getTerrainHeight(rx, rz);
     if (ry < 2.0) continue;
     if (isInsideHouse(rx, rz, 5)) continue;
@@ -1416,7 +1632,7 @@ export function buildWorld(
   worldGroup.add(rockInst);
 
   // 8. Short Realistic UE5 Field Grass / Snow Tuft Ring Around Player ("grass chhota chhota ho")
-  const grassCount = isSoftwareGl ? 540 : 1500;
+  const grassCount = isSoftwareGl ? 360 : isLowEnd ? 560 : 900;
   const gP1 = new THREE.PlaneGeometry(0.92, 0.36);
   gP1.translate(0, 0.17, 0);
   const gP2 = gP1.clone().rotateY(Math.PI / 3);
@@ -1437,22 +1653,49 @@ export function buildWorld(
   const grassOffsets = new Float32Array(grassCount * 2);
   for (let i = 0; i < grassCount; i++) {
     const a = hash2(i, 1.3) * Math.PI * 2;
-    const r = 1.2 + Math.sqrt(hash2(2.7, i)) * 46;
+    const r = 1.2 + Math.sqrt(hash2(2.7, i)) * (isLowEnd ? 36 : 44);
     grassOffsets[i * 2] = Math.cos(a) * r;
     grassOffsets[i * 2 + 1] = Math.sin(a) * r;
   }
 
+  let lastGrassSnapX = Number.NaN;
+  let lastGrassSnapZ = Number.NaN;
+  let lastGrassTime = -1;
+  const cachedGrassX = new Float32Array(grassCount);
+  const cachedGrassY = new Float32Array(grassCount);
+  const cachedGrassZ = new Float32Array(grassCount);
+
   const updateGrassAround = (px: number, pz: number, time: number) => {
     const snapX = Math.floor(px / 4) * 4;
     const snapZ = Math.floor(pz / 4) * 4;
+    const cellMoved = snapX !== lastGrassSnapX || snapZ !== lastGrassSnapZ;
+
+    if (cellMoved) {
+      lastGrassSnapX = snapX;
+      lastGrassSnapZ = snapZ;
+      for (let i = 0; i < grassCount; i++) {
+        const gx = snapX + grassOffsets[i * 2];
+        const gz = snapZ + grassOffsets[i * 2 + 1];
+        cachedGrassX[i] = gx;
+        cachedGrassZ[i] = gz;
+        cachedGrassY[i] = getTerrainHeight(gx, gz);
+      }
+    }
+
+    // Throttle wind sway matrix upload (~10Hz) unless player moved into a new 4m cell
+    if (!cellMoved && lastGrassTime >= 0 && time - lastGrassTime < (isLowEnd ? 0.14 : 0.09)) {
+      return;
+    }
+    lastGrassTime = time;
+
     for (let i = 0; i < grassCount; i++) {
-      const gx = snapX + grassOffsets[i * 2];
-      const gz = snapZ + grassOffsets[i * 2 + 1];
-      const gy = getTerrainHeight(gx, gz);
+      const gy = cachedGrassY[i];
       if (gy < 1.2) {
         dummy.scale.set(0, 0, 0);
       } else {
-        const sway = Math.sin(time * 2.2 + gx * 0.28 + gz * 0.24) * 0.08;
+        const gx = cachedGrassX[i];
+        const gz = cachedGrassZ[i];
+        const sway = Math.sin(time * 2.1 + gx * 0.28 + gz * 0.24) * 0.07;
         dummy.position.set(gx, gy, gz);
         dummy.rotation.set(sway, (i % 7) * 0.9, sway * 0.45);
         const s = 0.64 + (i % 5) * 0.08;
@@ -1570,7 +1813,9 @@ export function buildWorld(
     horse: 'War Horse',
   };
 
-  vehicleSpawns.forEach(([vx, vz, vtype], idx) => {
+  vehicleSpawns.forEach(([ovx, ovz, vtype], idx) => {
+    const vx = ovx * WORLD_SCALE;
+    const vz = ovz * WORLD_SCALE;
     const vy = getWalkableHeight(vx, vz);
     if (vy < 0.8) return;
     const mesh = createVehicleModel(vtype, textures);
@@ -1604,7 +1849,7 @@ export function buildWorld(
   });
   const blueZoneMesh = new THREE.Mesh(blueZoneGeo, blueZoneMat);
   blueZoneMesh.position.set(0, 400, 0);
-  blueZoneMesh.scale.set(4200, 1, 4200);
+  blueZoneMesh.scale.set(2400, 1, 2400);
   worldGroup.add(blueZoneMesh);
 
   // 11. Military Supply Airdrop Crate
@@ -1638,12 +1883,14 @@ export function buildWorld(
   addLootSpot(airdropGroup.position.x + 2, dropY + 0.2, airdropGroup.position.z, 'high', true);
   addLootSpot(airdropGroup.position.x - 2, dropY + 0.2, airdropGroup.position.z + 1, 'high');
 
-  const milY = getTerrainHeight(160, 2190);
+  const milX = 160 * WORLD_SCALE;
+  const milZ = 2190 * WORLD_SCALE;
+  const milY = getTerrainHeight(milX, milZ);
   lootItems.push({
     id: 'loot_mil_awm',
-    x: 160,
+    x: milX,
     y: milY + 0.56,
-    z: 2190,
+    z: milZ,
     category: 'weapon',
     weaponId: 'awm',
     label: 'AWM',
@@ -1651,9 +1898,9 @@ export function buildWorld(
   });
   lootItems.push({
     id: 'loot_mil_8x',
-    x: 162,
+    x: milX + 2,
     y: milY + 0.56,
-    z: 2192,
+    z: milZ + 2,
     category: 'scope',
     scopeLevel: 8,
     label: '8x Scope',
@@ -1661,9 +1908,9 @@ export function buildWorld(
   });
   lootItems.push({
     id: 'loot_mil_300',
-    x: 158,
+    x: milX - 2,
     y: milY + 0.56,
-    z: 2192,
+    z: milZ + 2,
     category: 'ammo',
     ammoType: '300mag',
     amount: 20,

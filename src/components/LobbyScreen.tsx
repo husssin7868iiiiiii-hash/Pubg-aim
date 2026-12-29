@@ -2,11 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Backpack,
+  Bell,
   Box,
   Check,
   ChevronRight,
   ChevronUp,
   Coins,
+  Copy,
   Crown,
   Facebook,
   Flag,
@@ -19,6 +21,7 @@ import {
   Plus,
   RotateCw,
   Scissors,
+  Search,
   Settings,
   Shield,
   Shirt,
@@ -64,11 +67,28 @@ import {
   PlayerProfile,
   ServerRegion,
 } from '../game/types';
+import {
+  FriendRequestRecord,
+  MultiplayerRoom,
+  RoomInviteRecord,
+  SocialUserRecord,
+} from '../game/socialStore';
 
 interface LobbyScreenProps {
   profile: PlayerProfile;
   muted: boolean;
   isRotated?: boolean;
+  socialUsers: Record<string, SocialUserRecord>;
+  incomingRequests: FriendRequestRecord[];
+  outgoingRequests: FriendRequestRecord[];
+  incomingInvites: RoomInviteRecord[];
+  activeRoom: MultiplayerRoom | null;
+  onSendFriendRequest: (targetUid: string) => { ok: boolean; message: string };
+  onRespondFriendRequest: (requestId: string, action: 'accept' | 'decline') => { ok: boolean; message: string };
+  onRemoveFriend: (friendUid: string) => void;
+  onInviteFriendToRoom: (friendUid: string) => { ok: boolean; message: string };
+  onRespondRoomInvite: (inviteId: string, action: 'accept' | 'dismiss') => { ok: boolean; message: string };
+  onLeaveRoom: () => void;
   onToggleMute: () => void;
   onUpdateProfile: (patch: Partial<PlayerProfile>) => void;
   onClaimGunSkin: (skinId: GunSkinId) => void;
@@ -94,12 +114,25 @@ type ActiveModal =
   | 'controls'
   | 'social_brothers'
   | 'social_teamup'
-  | 'social_cheer';
+  | 'social_cheer'
+  | 'friends'
+  | 'notifications';
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   profile,
   muted,
   isRotated = false,
+  socialUsers,
+  incomingRequests,
+  outgoingRequests,
+  incomingInvites,
+  activeRoom,
+  onSendFriendRequest,
+  onRespondFriendRequest,
+  onRemoveFriend,
+  onInviteFriendToRoom,
+  onRespondRoomInvite,
+  onLeaveRoom,
   onToggleMute,
   onUpdateProfile,
   onClaimGunSkin,
@@ -121,6 +154,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const [claimedMailIds, setClaimedMailIds] = useState<string[]>([]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [uploadingModel, setUploadingModel] = useState(false);
+  const [uidSearchInput, setUidSearchInput] = useState('');
+  const [searchedUid, setSearchedUid] = useState<string | null>(null);
 
   const draggingRef = useRef(false);
   const lastPosRef = useRef({ x: 0, y: 0 });
@@ -295,6 +330,32 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   };
 
   const unreadMailCount = MAIL_MESSAGES.filter((m) => m.goldBonus > 0 && !claimedMailIds.includes(m.id)).length;
+  const myUid = profile.uid || '';
+  const mySocialRecord = myUid ? socialUsers[myUid] : undefined;
+  const myFriends = (mySocialRecord?.friends || [])
+    .map((fUid) => socialUsers[fUid])
+    .filter((u): u is SocialUserRecord => Boolean(u));
+  const pendingNotifCount = incomingRequests.length + incomingInvites.length;
+  const searchResultUser = searchedUid ? socialUsers[searchedUid] || null : null;
+
+  const handleCopyUid = () => {
+    if (!myUid) return;
+    navigator.clipboard?.writeText(myUid).catch(() => {});
+    showToast(`UID copied: ${myUid}`);
+  };
+
+  const handleSearchUid = () => {
+    const clean = uidSearchInput.trim();
+    if (!clean) {
+      setSearchedUid(null);
+      showToast('Enter a player UID to search.');
+      return;
+    }
+    setSearchedUid(clean);
+    if (!socialUsers[clean]) {
+      showToast('No player found with that UID.');
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-20 pointer-events-none select-none overflow-hidden">
@@ -405,6 +466,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 {stepProgress}/8
               </span>
             </div>
+            {myUid && (
+              <div className="text-[9px] font-mono-num text-amber-300/90 mt-0.5 leading-none">
+                UID: {myUid}
+              </div>
+            )}
           </div>
         </button>
 
@@ -499,6 +565,36 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <span className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-red-500 text-[9px] font-bold text-white flex items-center justify-center">
                 {unreadMailCount}
               </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setModal('friends')}
+            className={`flex items-center gap-1 rounded bg-zinc-950/90 hover:bg-zinc-900 border border-sky-400/60 hover:border-sky-300 text-sky-300 font-display font-bold text-xs tracking-wider uppercase cursor-pointer ${
+              compactH ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5'
+            }`}
+            title="Add Friend by UID"
+          >
+            <UserPlus className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <span className="hidden sm:inline">Add Friend</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setModal('notifications')}
+            className={`relative flex flex-col items-center justify-center rounded bg-zinc-950/90 hover:bg-zinc-900 border border-yellow-400/60 hover:border-yellow-300 cursor-pointer ${
+              compactH ? 'p-1' : 'px-2 py-1.5'
+            }`}
+            title="Friend Notifications"
+            aria-label="Notifications"
+          >
+            <Bell className="w-4 h-4 text-yellow-400 fill-yellow-400/20" />
+            {pendingNotifCount > 0 && (
+              <span
+                className="w-2 h-2 rounded-full bg-red-500 mt-0.5 shadow-[0_0_6px_rgba(239,68,68,0.95)] animate-pulse"
+                aria-label="New friend request"
+              />
             )}
           </button>
 
@@ -1649,6 +1745,352 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </div>
       )}
 
+      {/* ADD FRIEND & MUTUAL FRIEND LIST / MULTIPLAYER SQUAD MODAL */}
+      {modal === 'friends' && (
+        <div className="pointer-events-auto fixed inset-0 z-40 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-zinc-950 border border-sky-400/45 rounded-lg max-w-lg w-full max-h-[90%] overflow-y-auto p-4 sm:p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-5 h-5 text-sky-400" />
+                <h2 className="font-display text-lg font-bold text-sky-300 uppercase tracking-wider">
+                  Add Friend & Squad
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="p-1.5 rounded bg-zinc-900 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Your UID */}
+            <div className="flex items-center justify-between gap-2 p-2.5 rounded bg-zinc-900 border border-amber-400/30">
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-zinc-400">Your Player UID</div>
+                <div className="font-mono-num text-sm font-bold text-amber-300">{myUid || 'Login required'}</div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyUid}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded bg-amber-400 hover:bg-amber-300 text-black text-xs font-bold cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy UID</span>
+              </button>
+            </div>
+
+            {/* Active Multiplayer Room Banner */}
+            {activeRoom && (
+              <div className="p-3 rounded bg-emerald-950/50 border border-emerald-400/45 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold text-emerald-300 uppercase">
+                    Multiplayer Room: {activeRoom.id}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onLeaveRoom}
+                    className="text-[10px] px-2 py-0.5 rounded bg-zinc-900 text-red-300 hover:bg-red-950 cursor-pointer"
+                  >
+                    Leave
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {activeRoom.memberUids.map((mUid) => {
+                    const u = socialUsers[mUid];
+                    return (
+                      <span
+                        key={mUid}
+                        className="px-2 py-0.5 rounded bg-zinc-900 border border-emerald-400/30 text-[11px] font-semibold text-white"
+                      >
+                        {u?.name || mUid} {mUid === activeRoom.hostUid ? '(Host)' : ''}
+                      </span>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModal(null);
+                    onStartMatch();
+                  }}
+                  className="w-full py-2 rounded bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black uppercase tracking-wider cursor-pointer"
+                >
+                  Start Multiplayer Match
+                </button>
+              </div>
+            )}
+
+            {/* Search by UID */}
+            <div className="space-y-2">
+              <label className="text-[11px] font-bold uppercase text-zinc-400">
+                Search Player by UID
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={uidSearchInput}
+                  onChange={(e) => setUidSearchInput(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleSearchUid();
+                  }}
+                  placeholder="Enter 9-digit UID..."
+                  className="flex-1 px-3 py-2 rounded bg-zinc-900 border border-white/20 focus:border-sky-400 text-white font-mono-num text-sm outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleSearchUid}
+                  className="px-3.5 py-2 rounded bg-sky-500 hover:bg-sky-400 text-black font-bold text-xs flex items-center gap-1 cursor-pointer"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Search</span>
+                </button>
+              </div>
+
+              {searchedUid && (
+                <div className="p-3 rounded bg-zinc-900 border border-white/15">
+                  {searchResultUser ? (
+                    (() => {
+                      const isSelf = searchResultUser.uid === myUid;
+                      const isFriend = myFriends.some((f) => f.uid === searchResultUser.uid);
+                      const isPendingOut = outgoingRequests.some(
+                        (r) => r.toUid === searchResultUser.uid && r.status === 'pending'
+                      );
+                      const isPendingIn = incomingRequests.some(
+                        (r) => r.fromUid === searchResultUser.uid && r.status === 'pending'
+                      );
+                      return (
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-sm font-bold text-white">{searchResultUser.name}</div>
+                            <div className="text-[11px] font-mono-num text-zinc-400">
+                              UID: {searchResultUser.uid}
+                            </div>
+                          </div>
+                          {isSelf ? (
+                            <span className="text-[11px] text-amber-300 font-semibold">You</span>
+                          ) : isFriend ? (
+                            <span className="text-[11px] text-emerald-400 font-bold">Friend</span>
+                          ) : isPendingOut ? (
+                            <span className="text-[11px] text-amber-300 font-semibold">Requested</span>
+                          ) : isPendingIn ? (
+                            <button
+                              type="button"
+                              onClick={() => setModal('notifications')}
+                              className="px-3 py-1.5 rounded bg-yellow-400 text-black text-xs font-bold cursor-pointer"
+                            >
+                              View Request
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = onSendFriendRequest(searchResultUser.uid);
+                                showToast(res.message);
+                              }}
+                              className="px-3 py-1.5 rounded bg-sky-500 hover:bg-sky-400 text-black text-xs font-bold cursor-pointer"
+                            >
+                              Send Request
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div className="text-xs text-zinc-400">
+                      No player found with UID <span className="font-mono-num text-white">{searchedUid}</span>.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Friend List (Mutual) */}
+            <div className="space-y-2">
+              <div className="text-[11px] font-bold uppercase text-zinc-400 flex items-center justify-between">
+                <span>Friend List ({myFriends.length})</span>
+              </div>
+              {myFriends.length === 0 ? (
+                <div className="p-3 rounded bg-zinc-900/70 border border-white/10 text-xs text-zinc-400 text-center">
+                  No friends added yet. Search a UID and send a friend request!
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                  {myFriends.map((fr) => (
+                    <div
+                      key={fr.uid}
+                      className="flex items-center justify-between gap-2 p-2.5 rounded bg-zinc-900 border border-white/10"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-white flex items-center gap-1.5 truncate">
+                          <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                          <span>{fr.name}</span>
+                        </div>
+                        <div className="text-[10px] font-mono-num text-zinc-400">UID: {fr.uid}</div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = onInviteFriendToRoom(fr.uid);
+                            showToast(res.message);
+                          }}
+                          className="px-2.5 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-black text-[11px] font-bold cursor-pointer"
+                        >
+                          Invite (MP)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onRemoveFriend(fr.uid);
+                            showToast(`Removed ${fr.name}.`);
+                          }}
+                          className="p-1.5 rounded bg-zinc-800 hover:bg-red-900 text-zinc-400 hover:text-red-200 cursor-pointer"
+                          title="Remove Friend"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Other Registered Accounts on This Device (real logged-in accounts only) */}
+            {Object.values(socialUsers).some((u) => u.uid !== myUid) && (
+              <div className="space-y-1.5 pt-2 border-t border-white/10">
+                <div className="text-[10px] font-bold uppercase text-zinc-500">
+                  Other Accounts on This Browser
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.values(socialUsers)
+                    .filter((u) => u.uid !== myUid)
+                    .map((u) => (
+                      <button
+                        key={u.uid}
+                        type="button"
+                        onClick={() => {
+                          setUidSearchInput(u.uid);
+                          setSearchedUid(u.uid);
+                        }}
+                        className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-white/10 text-[10px] text-zinc-300 font-mono-num cursor-pointer"
+                      >
+                        {u.name} · {u.uid}
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* YELLOW BELL NOTIFICATIONS MODAL */}
+      {modal === 'notifications' && (
+        <div className="pointer-events-auto fixed inset-0 z-40 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-zinc-950 border border-yellow-400/50 rounded-lg max-w-md w-full max-h-[90%] overflow-y-auto p-4 sm:p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Bell className="w-5 h-5 text-yellow-400 fill-yellow-400/20" />
+                <h2 className="font-display text-lg font-bold text-yellow-400 uppercase tracking-wider">
+                  Notifications
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="p-1.5 rounded bg-zinc-900 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {incomingRequests.length === 0 && incomingInvites.length === 0 ? (
+              <div className="p-6 rounded bg-zinc-900/70 border border-white/10 text-center text-xs text-zinc-400">
+                No new friend requests or squad invites right now.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {incomingRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="p-3 rounded bg-zinc-900 border border-yellow-400/35 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-yellow-300 uppercase">Friend Request</div>
+                      <div className="text-sm font-bold text-white truncate">{req.fromName}</div>
+                      <div className="text-[10px] font-mono-num text-zinc-400">UID: {req.fromUid}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = onRespondFriendRequest(req.id, 'accept');
+                          showToast(res.message);
+                        }}
+                        className="px-3 py-1.5 rounded bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold cursor-pointer"
+                      >
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = onRespondFriendRequest(req.id, 'decline');
+                          showToast(res.message);
+                        }}
+                        className="px-2.5 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold cursor-pointer"
+                      >
+                        Decline
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {incomingInvites.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="p-3 rounded bg-zinc-900 border border-emerald-400/40 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-emerald-400 uppercase">Multiplayer Invite</div>
+                      <div className="text-sm font-bold text-white truncate">
+                        {inv.fromName} · {inv.roomId}
+                      </div>
+                      <div className="text-[10px] text-zinc-400">Map: {inv.mapId.toUpperCase()}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = onRespondRoomInvite(inv.id, 'accept');
+                          showToast(res.message);
+                          if (res.ok) setModal('friends');
+                        }}
+                        className="px-3 py-1.5 rounded bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-bold cursor-pointer"
+                      >
+                        Join
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = onRespondRoomInvite(inv.id, 'dismiss');
+                          showToast(res.message);
+                        }}
+                        className="px-2.5 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold cursor-pointer"
+                      >
+                        Ignore
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* SOCIAL MODALS: Brothers in Arms / Team-up Platform / Cheer Park */}
       {(modal === 'social_brothers' || modal === 'social_teamup' || modal === 'social_cheer') && (
         <div className="pointer-events-auto fixed inset-0 z-40 bg-black/80 flex items-center justify-center p-4">
@@ -1671,7 +2113,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </div>
             <p className="text-xs text-zinc-300">
               {modal === 'social_brothers'
-                ? 'Pair up with veteran squad commanders or invite Aleena, Salman & Aaira to your active Battle Royale roster.'
+                ? 'Pair up with veteran squad commanders or invite your friends by UID to your active Battle Royale roster.'
                 : modal === 'social_teamup'
                   ? `Server: ${profile.server} · Mode: ${activeModeSpec.name} (${profile.perspective}). Recruit a full 4-player squad.`
                   : 'Warm up your aim on Erangel Valley or drop straight into action with your equipped Blue-Silver M416.'}
@@ -1679,10 +2121,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setModal(null)}
-                className="px-4 py-2 rounded bg-zinc-900 text-zinc-300 text-xs font-semibold cursor-pointer"
+                onClick={() => setModal('friends')}
+                className="px-4 py-2 rounded bg-sky-500 hover:bg-sky-400 text-black text-xs font-bold cursor-pointer"
               >
-                Close
+                Open Friends
               </button>
               <button
                 type="button"

@@ -4,12 +4,51 @@ import { DEVICE_LOGIN_ACCOUNTS } from '../game/constants';
 
 export type IntroStage = 'studio' | 'download' | 'login' | 'lobbyLoad';
 
+type LoginProvider = 'google' | 'facebook' | 'guest' | 'whatsapp';
+type AccountEntry = { name: string; handle: string };
+
+const SAVED_ACCOUNTS_KEY = 'pubg_aim_saved_accounts_v1';
+const GUEST_ACCOUNT_KEY = 'pubg_aim_guest_account_v1';
+
+function loadSavedCustomAccounts(): Record<'google' | 'facebook', AccountEntry[]> {
+  try {
+    const raw = localStorage.getItem(SAVED_ACCOUNTS_KEY);
+    if (!raw) return { google: [], facebook: [] };
+    const parsed = JSON.parse(raw) as Partial<Record<'google' | 'facebook', AccountEntry[]>>;
+    return {
+      google: Array.isArray(parsed.google) ? parsed.google : [],
+      facebook: Array.isArray(parsed.facebook) ? parsed.facebook : [],
+    };
+  } catch {
+    return { google: [], facebook: [] };
+  }
+}
+
+function getOrCreateGuestAccount(): AccountEntry {
+  try {
+    const raw = localStorage.getItem(GUEST_ACCOUNT_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as AccountEntry;
+      if (parsed?.name && parsed?.handle) return parsed;
+    }
+  } catch {}
+  const suffix = String(Math.floor(100000 + Math.random() * 900000));
+  const guest: AccountEntry = {
+    name: `Guest_${suffix.slice(-4)}`,
+    handle: `guest_${suffix}@pubgaim.local`,
+  };
+  try {
+    localStorage.setItem(GUEST_ACCOUNT_KEY, JSON.stringify(guest));
+  } catch {}
+  return guest;
+}
+
 interface IntroSplashProps {
   loadProgress: number;
   initialStage?: IntroStage;
   isLoggedIn: boolean;
   playerName: string;
-  onLogin: (provider: 'google' | 'facebook' | 'whatsapp', accountName: string, accountHandle: string) => void;
+  onLogin: (provider: LoginProvider, accountName: string, accountHandle: string) => void;
   onChangeName: (name: string) => void;
   onStudioComplete?: () => void;
   onComplete: () => void;
@@ -28,7 +67,18 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({
   const [stage, setStage] = useState<IntroStage>(initialStage);
   const [resPct, setResPct] = useState(0);
   const [sndPct, setSndPct] = useState(0);
-  const [selectedProvider, setSelectedProvider] = useState<'google' | 'facebook' | 'whatsapp' | null>(null);
+  const [selectedProvider, setSelectedProvider] = useState<'google' | 'facebook' | null>(null);
+  const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [consentError, setConsentError] = useState<string | null>(null);
+  const [policyModal, setPolicyModal] = useState<'privacy' | 'terms' | null>(null);
+  const [customAccounts, setCustomAccounts] = useState<Record<'google' | 'facebook', AccountEntry[]>>(
+    () => loadSavedCustomAccounts()
+  );
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newAcctName, setNewAcctName] = useState('');
+  const [newAcctHandle, setNewAcctHandle] = useState('');
+  const [addAcctError, setAddAcctError] = useState<string | null>(null);
   const [lobbyPct, setLobbyPct] = useState(0);
   const [nameInput, setNameInput] = useState(playerName || 'Tariq');
   const introPlayedRef = useRef(false);
@@ -38,6 +88,8 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({
     setStage(initialStage);
     if (initialStage === 'login') {
       setSelectedProvider(null);
+      setShowAddForm(false);
+      setConsentError(null);
       setLobbyPct(0);
     }
   }, [initialStage]);
@@ -59,7 +111,7 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({
     const timer = window.setTimeout(() => {
       onStudioComplete?.();
       setStage('download');
-    }, 4000);
+    }, 4700);
 
     return () => {
       window.clearTimeout(timer);
@@ -109,18 +161,70 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({
     return () => cancelAnimationFrame(raf);
   }, [stage]);
 
+  const requirePermissions = (): boolean => {
+    if (!acceptedPrivacy || !acceptedTerms) {
+      setConsentError('Please tick both Privacy Policy & User Agreement checkboxes first.');
+      soundEngine.playPickup();
+      return false;
+    }
+    setConsentError(null);
+    return true;
+  };
+
+  const handleOpenProvider = (provider: 'google' | 'facebook') => {
+    if (!requirePermissions()) return;
+    setShowAddForm(false);
+    setAddAcctError(null);
+    setNewAcctName('');
+    setNewAcctHandle('');
+    setSelectedProvider(provider);
+  };
+
+  const handleGuestLogin = () => {
+    if (!requirePermissions()) return;
+    const guest = getOrCreateGuestAccount();
+    handleSelectAccount('guest', guest);
+  };
+
   const handleSelectAccount = (
-    provider: 'google' | 'facebook' | 'whatsapp',
-    acct: { name: string; handle: string }
+    provider: LoginProvider,
+    acct: AccountEntry
   ) => {
     soundEngine.unlock();
     soundEngine.playPickup();
     onLogin(provider, acct.name, acct.handle);
-    if (!nameInput.trim()) {
-      setNameInput(acct.name.split(' ')[0]);
-    }
+    setNameInput(provider === 'guest' ? acct.name : acct.name.split(' ')[0] || acct.name);
     setLobbyPct(0);
     setStage('lobbyLoad');
+  };
+
+  const handleAddCustomAccount = () => {
+    if (!selectedProvider) return;
+    const cleanName = newAcctName.trim();
+    const cleanHandle = newAcctHandle.trim();
+    if (!cleanName) {
+      setAddAcctError('Enter account display name.');
+      return;
+    }
+    if (!cleanHandle) {
+      setAddAcctError(selectedProvider === 'google' ? 'Enter Gmail address.' : 'Enter Facebook name or ID.');
+      return;
+    }
+    const handle =
+      selectedProvider === 'google' && !cleanHandle.includes('@')
+        ? `${cleanHandle}@gmail.com`
+        : cleanHandle;
+    const entry: AccountEntry = { name: cleanName, handle };
+    const nextList = [
+      entry,
+      ...customAccounts[selectedProvider].filter((a) => a.handle.toLowerCase() !== handle.toLowerCase()),
+    ].slice(0, 8);
+    const updated = { ...customAccounts, [selectedProvider]: nextList };
+    setCustomAccounts(updated);
+    try {
+      localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(updated));
+    } catch {}
+    handleSelectAccount(selectedProvider, entry);
   };
 
   const handleEnterLobby = () => {
@@ -134,13 +238,35 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center overflow-hidden select-none">
-      {/* STAGE 1: 10 SECONDS BLACK BACKGROUND, ONLY WHITE NINJA STUDIO + SMALLER TARIQ SHEIKH */}
+      {/* STAGE 1: BLACK BACKGROUND, WHITE "X DANGER STUDIO" SEQUENTIAL LETTER SHINE */}
       {stage === 'studio' && (
-        <div className="flex flex-col items-center justify-center text-center px-6 animate-ninja-intro">
-          <h1 className="font-display text-4xl sm:text-6xl font-bold tracking-[0.22em] text-white uppercase">
-            Ninja Studio
+        <div className="flex flex-col items-center justify-center text-center px-6 animate-danger-intro">
+          <h1
+            className="font-display text-3xl sm:text-6xl font-bold tracking-[0.18em] text-white uppercase flex flex-wrap items-center justify-center gap-x-[0.06em]"
+            aria-label="X DANGER STUDIO"
+          >
+            {(() => {
+              const title = 'X DANGER STUDIO';
+              let letterIdx = 0;
+              return title.split('').map((ch, i) => {
+                if (ch === ' ') {
+                  return <span key={`sp-${i}`} className="inline-block w-3 sm:w-6" aria-hidden="true" />;
+                }
+                const delay = 0.22 + letterIdx * 0.27;
+                letterIdx++;
+                return (
+                  <span
+                    key={`ch-${i}`}
+                    className="animate-danger-letter"
+                    style={{ animationDelay: `${delay.toFixed(2)}s` }}
+                  >
+                    {ch}
+                  </span>
+                );
+              });
+            })()}
           </h1>
-          <p className="mt-3 text-xs sm:text-sm tracking-[0.3em] text-white/85 font-medium">
+          <p className="mt-4 text-xs sm:text-sm tracking-[0.3em] text-white/85 font-medium">
             Tariq Sheikh
           </p>
         </div>
@@ -201,7 +327,7 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({
         </div>
       )}
 
-      {/* STAGE 3: SOCIAL LOGIN (GOOGLE / FACEBOOK / WHATSAPP -> DEVICE ACCOUNTS) */}
+      {/* STAGE 3: PUBG-STYLE LOGIN (GOOGLE / FACEBOOK / GUEST + 2 REQUIRED PERMISSIONS) */}
       {stage === 'login' && (
         <div className="relative w-full h-full flex flex-col items-center py-3 px-4 overflow-y-auto">
           <img
@@ -224,73 +350,288 @@ export const IntroSplash: React.FC<IntroSplashProps> = ({
             <h2 className="font-display text-xl sm:text-2xl font-bold text-amber-400 tracking-wider uppercase text-center">
               PUBG AIM LOGIN
             </h2>
-            <p className="text-xs text-zinc-400 text-center mt-0.5 mb-3 sm:mb-5">
-              Sign in to sync your squad, skins & rank
+            <p className="text-xs text-zinc-400 text-center mt-0.5 mb-3 sm:mb-4">
+              Sign in with Google, Facebook or Guest to play
             </p>
 
             {!selectedProvider ? (
-              <div className="space-y-2 sm:space-y-3">
-                <button
-                  type="button"
-                  onClick={() => setSelectedProvider('google')}
-                  className="w-full py-2.5 sm:py-3 px-4 rounded bg-white hover:bg-zinc-100 text-zinc-900 font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-colors"
+              <div className="space-y-3">
+                <div className="space-y-2 sm:space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenProvider('google')}
+                    className={`w-full py-2.5 sm:py-3 px-4 rounded bg-white hover:bg-zinc-100 text-zinc-900 font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-all ${
+                      !acceptedPrivacy || !acceptedTerms ? 'opacity-65' : ''
+                    }`}
+                  >
+                    <span className="font-extrabold text-red-600 text-base leading-none">G</span>
+                    <span>Continue with Google</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenProvider('facebook')}
+                    className={`w-full py-2.5 sm:py-3 px-4 rounded bg-[#1877F2] hover:bg-[#166fe5] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-all ${
+                      !acceptedPrivacy || !acceptedTerms ? 'opacity-65' : ''
+                    }`}
+                  >
+                    <span className="font-extrabold text-base leading-none">f</span>
+                    <span>Continue with Facebook</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleGuestLogin}
+                    className={`w-full py-2.5 sm:py-3 px-4 rounded bg-zinc-800 hover:bg-zinc-700 border border-white/20 text-zinc-100 font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-all ${
+                      !acceptedPrivacy || !acceptedTerms ? 'opacity-65' : ''
+                    }`}
+                  >
+                    <span className="w-5 h-5 rounded-full bg-amber-400/20 border border-amber-400/60 text-amber-300 text-[11px] font-black flex items-center justify-center">
+                      ?
+                    </span>
+                    <span>Guest Login</span>
+                  </button>
+                </div>
+
+                {/* 2 REQUIRED PERMISSIONS LIKE PUBG MOBILE */}
+                <div
+                  className={`mt-3 pt-3 border-t space-y-2 rounded transition-colors ${
+                    consentError ? 'border-red-500/70 bg-red-950/25 p-2.5' : 'border-white/10'
+                  }`}
                 >
-                  <span className="font-extrabold text-red-600">G</span>
-                  <span>Continue with Google</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedProvider('facebook')}
-                  className="w-full py-2.5 sm:py-3 px-4 rounded bg-[#1877F2] hover:bg-[#166fe5] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-colors"
-                >
-                  <span className="font-extrabold">f</span>
-                  <span>Continue with Facebook</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedProvider('whatsapp')}
-                  className="w-full py-2.5 sm:py-3 px-4 rounded bg-[#25D366] hover:bg-[#22c35e] text-black font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-colors"
-                >
-                  <span className="font-extrabold">WA</span>
-                  <span>Continue with WhatsApp</span>
-                </button>
+                  <label className="flex items-start gap-2.5 text-[11px] sm:text-xs text-zinc-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={acceptedPrivacy}
+                      onChange={(e) => {
+                        setAcceptedPrivacy(e.target.checked);
+                        if (e.target.checked && acceptedTerms) setConsentError(null);
+                      }}
+                      className="mt-0.5 w-4 h-4 accent-amber-400 cursor-pointer shrink-0"
+                    />
+                    <span>
+                      I have read and agree to the{' '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setPolicyModal('privacy');
+                        }}
+                        className="text-amber-400 hover:text-amber-300 underline font-semibold cursor-pointer"
+                      >
+                        Privacy Policy
+                      </button>
+                      .
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 text-[11px] sm:text-xs text-zinc-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => {
+                        setAcceptedTerms(e.target.checked);
+                        if (e.target.checked && acceptedPrivacy) setConsentError(null);
+                      }}
+                      className="mt-0.5 w-4 h-4 accent-amber-400 cursor-pointer shrink-0"
+                    />
+                    <span>
+                      I have read and agree to the{' '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setPolicyModal('terms');
+                        }}
+                        className="text-amber-400 hover:text-amber-300 underline font-semibold cursor-pointer"
+                      >
+                        User Agreement & Account Policy
+                      </button>
+                      .
+                    </span>
+                  </label>
+
+                  {consentError && (
+                    <p className="text-[11px] font-semibold text-red-400 pt-0.5">{consentError}</p>
+                  )}
+                </div>
               </div>
             ) : (
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-                    Choose {selectedProvider} Account on Device
+                    Choose {selectedProvider === 'google' ? 'Google' : 'Facebook'} Account
                   </span>
                   <button
                     type="button"
-                    onClick={() => setSelectedProvider(null)}
+                    onClick={() => {
+                      setSelectedProvider(null);
+                      setShowAddForm(false);
+                    }}
                     className="text-xs text-zinc-400 hover:text-white underline cursor-pointer"
                   >
                     Back
                   </button>
                 </div>
 
-                <div className="space-y-2">
-                  {DEVICE_LOGIN_ACCOUNTS[selectedProvider].map((acct) => (
+                {!showAddForm ? (
+                  <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+                    {[
+                      ...customAccounts[selectedProvider],
+                      ...DEVICE_LOGIN_ACCOUNTS[selectedProvider].filter(
+                        (d) =>
+                          !customAccounts[selectedProvider].some(
+                            (c) => c.handle.toLowerCase() === d.handle.toLowerCase()
+                          )
+                      ),
+                    ].map((acct) => (
+                      <button
+                        key={acct.handle}
+                        type="button"
+                        onClick={() => handleSelectAccount(selectedProvider, acct)}
+                        className="w-full flex items-center gap-3 p-3 rounded bg-zinc-900 hover:bg-zinc-800 border border-white/10 hover:border-amber-400/60 text-left transition-colors cursor-pointer"
+                      >
+                        <div
+                          className={`w-9 h-9 rounded-full border flex items-center justify-center font-bold text-sm shrink-0 ${
+                            selectedProvider === 'google'
+                              ? 'bg-red-500/20 border-red-400/50 text-red-300'
+                              : 'bg-blue-500/20 border-blue-400/50 text-blue-300'
+                          }`}
+                        >
+                          {acct.name[0]?.toUpperCase() || 'P'}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-bold text-white truncate">{acct.name}</div>
+                          <div className="text-xs text-zinc-400 truncate">{acct.handle}</div>
+                        </div>
+                      </button>
+                    ))}
+
                     <button
-                      key={acct.handle}
                       type="button"
-                      onClick={() => handleSelectAccount(selectedProvider, acct)}
-                      className="w-full flex items-center gap-3 p-3 rounded bg-zinc-900 hover:bg-zinc-800 border border-white/10 hover:border-amber-400/60 text-left transition-colors cursor-pointer"
+                      onClick={() => {
+                        setShowAddForm(true);
+                        setAddAcctError(null);
+                      }}
+                      className="w-full p-2.5 rounded border border-dashed border-amber-400/50 hover:border-amber-300 text-amber-300 hover:text-amber-200 text-xs font-bold cursor-pointer transition-colors"
                     >
-                      <div className="w-9 h-9 rounded-full bg-amber-500/20 border border-amber-400/50 flex items-center justify-center text-amber-300 font-bold text-sm">
-                        {acct.name[0]}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm font-bold text-white truncate">{acct.name}</div>
-                        <div className="text-xs text-zinc-400 truncate">{acct.handle}</div>
-                      </div>
+                      + Use another {selectedProvider === 'google' ? 'Google' : 'Facebook'} account
                     </button>
-                  ))}
-                </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-zinc-300 mb-1">
+                        Account Name
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={24}
+                        value={newAcctName}
+                        onChange={(e) => setNewAcctName(e.target.value)}
+                        placeholder={selectedProvider === 'google' ? 'e.g. Tariq Sheikh' : 'e.g. Tariq Gaming'}
+                        className="w-full px-3 py-2 rounded bg-zinc-900 border border-white/20 focus:border-amber-400 text-white text-sm outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-zinc-300 mb-1">
+                        {selectedProvider === 'google' ? 'Gmail Address' : 'Facebook Username / ID'}
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={newAcctHandle}
+                        onChange={(e) => setNewAcctHandle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') handleAddCustomAccount();
+                        }}
+                        placeholder={
+                          selectedProvider === 'google' ? 'example@gmail.com' : 'fb.com/your.id'
+                        }
+                        className="w-full px-3 py-2 rounded bg-zinc-900 border border-white/20 focus:border-amber-400 text-white text-sm outline-none"
+                      />
+                    </div>
+                    {addAcctError && <p className="text-[11px] text-red-400 font-semibold">{addAcctError}</p>}
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowAddForm(false)}
+                        className="flex-1 py-2 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAddCustomAccount}
+                        className="flex-1 py-2 rounded bg-amber-400 hover:bg-amber-300 text-black text-xs font-bold cursor-pointer"
+                      >
+                        Add & Sign In
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
+
+          {/* POLICY / USER AGREEMENT MODAL */}
+          {policyModal && (
+            <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4">
+              <div className="bg-zinc-950 border border-amber-400/50 rounded-lg max-w-md w-full p-5 space-y-3 shadow-2xl">
+                <h3 className="font-display text-lg font-bold text-amber-400 uppercase">
+                  {policyModal === 'privacy' ? 'Privacy Policy' : 'User Agreement & Account Policy'}
+                </h3>
+                <div className="text-xs text-zinc-300 leading-relaxed space-y-2 max-h-56 overflow-y-auto pr-1">
+                  {policyModal === 'privacy' ? (
+                    <>
+                      <p>
+                        PUBG AIM stores your player profile, generated UID, friend list, skins, rank points,
+                        and saved login accounts locally on your device so your progress persists between sessions.
+                      </p>
+                      <p>
+                        We do not read your device&apos;s private passwords or share your personal details with third parties.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p>
+                        By signing in with Google, Facebook, or Guest mode, you agree to play fairly, respect other
+                        players, and keep your UID and friend invites friendly and safe.
+                      </p>
+                      <p>
+                        Guest accounts stay saved in this browser until site storage is cleared. Use a named Google
+                        or Facebook account entry to switch accounts or add friends by UID.
+                      </p>
+                    </>
+                  )}
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setPolicyModal(null)}
+                    className="px-4 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (policyModal === 'privacy') setAcceptedPrivacy(true);
+                      else setAcceptedTerms(true);
+                      if (
+                        (policyModal === 'privacy' && acceptedTerms) ||
+                        (policyModal === 'terms' && acceptedPrivacy)
+                      ) {
+                        setConsentError(null);
+                      }
+                      setPolicyModal(null);
+                    }}
+                    className="px-4 py-1.5 rounded bg-amber-400 hover:bg-amber-300 text-black text-xs font-bold cursor-pointer"
+                  >
+                    Agree
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

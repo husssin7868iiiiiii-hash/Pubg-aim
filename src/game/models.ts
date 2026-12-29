@@ -1221,20 +1221,23 @@ export function createWeaponModel(
           : hasCustomSkin
             ? skin.trimColor
             : weaponId === 'awm'
-              ? 0x2d3626
+              ? 0x3b4d32
               : weaponId === 'scarl'
-                ? 0xb59461
+                ? 0xffffff
                 : weaponId === 'm416'
-                  ? 0x23262b
-                  : 0x16181c,
-        roughness: isSilverBlue ? 0.26 : 0.6,
-        metalness: isSilverBlue ? 0.78 : hasCustomSkin ? 0.45 : 0.16,
+                  ? 0x252a30
+                  : weaponId === 'p90' || weaponId === 'uzi'
+                    ? 0x1d2026
+                    : 0x181b20,
+        map: !hasCustomSkin && weaponId === 'scarl' ? textures?.fdeTan || null : null,
+        roughness: isSilverBlue ? 0.26 : weaponId === 'scarl' ? 0.62 : 0.56,
+        metalness: isSilverBlue ? 0.78 : hasCustomSkin ? 0.45 : weaponId === 'scarl' ? 0.18 : 0.22,
       });
   const walnutMat = new THREE.MeshStandardMaterial({
-    color: hasCustomSkin ? skin.primaryColor : 0x82512c,
+    color: hasCustomSkin ? skin.primaryColor : weaponId === 'kar98' ? 0xc2926b : 0xd8a88a,
     map: walnutMap,
-    metalness: hasCustomSkin ? 0.4 : 0.05,
-    roughness: 0.55,
+    metalness: hasCustomSkin ? 0.4 : 0.06,
+    roughness: 0.5,
   });
   const lensMat = new THREE.MeshPhysicalMaterial({
     color: 0x1e3a8a,
@@ -1307,20 +1310,71 @@ export function createWeaponModel(
     return g;
   }
 
-  const isSniper = weaponId === 'awm';
+  const isSniper = weaponId === 'awm' || weaponId === 'kar98';
+  const isKar98 = weaponId === 'kar98';
+  const isDp28 = weaponId === 'dp28';
+  const isP90 = weaponId === 'p90';
+  const isUzi = weaponId === 'uzi';
   const isAkm = weaponId === 'akm';
   const isUmp = weaponId === 'ump';
   const isScarl = weaponId === 'scarl';
 
-  const recLen = isSniper ? 0.44 : isUmp ? 0.3 : isScarl ? 0.36 : 0.34;
+  if (isUzi) {
+    // Micro UZI: compact stamped steel blocky frame with mag inside pistol grip
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.064, 0.24), parkerizedSteel);
+    body.position.set(0, 0.036, 0.07);
+    const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.044, 0.11), gunmetal);
+    shroud.position.set(0, 0.025, 0.19);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.012, 0.08, 10), gunmetal);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0.038, 0.27);
+    const sightF = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.025, 0.016), parkerizedSteel);
+    sightF.position.set(0, 0.078, 0.175);
+    const sightR = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.022, 0.016), parkerizedSteel);
+    sightR.position.set(0, 0.078, -0.025);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.125, 0.052), polymerMat);
+    grip.position.set(0, -0.052, 0.045);
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.16, 0.038), gunmetal);
+    mag.position.set(0, -0.145, 0.045);
+    g.add(body, shroud, barrel, sightF, sightR, grip, mag);
+    return g;
+  }
+
+  if (isP90) {
+    // FN P90: sleek futuristic bullpup with translucent horizontal top magazine
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.105, 0.44), polymerMat);
+    hull.position.set(0, 0.018, 0.08);
+    const upperBridge = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.042, 0.16), parkerizedSteel);
+    upperBridge.position.set(0, 0.095, 0.22);
+    const topMag = new THREE.Mesh(
+      new THREE.BoxGeometry(0.046, 0.026, 0.28),
+      new THREE.MeshStandardMaterial({ color: 0x8b7355, transparent: true, opacity: 0.72, roughness: 0.25, metalness: 0.18 })
+    );
+    topMag.position.set(0, 0.078, 0.03);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.11, 10), gunmetal);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 0.035, 0.34);
+    const butt = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.125, 0.09), polymerMat);
+    butt.position.set(0, 0.01, -0.16);
+    g.add(hull, upperBridge, topMag, barrel, butt);
+    if (scopeLevel > 1) {
+      const scopeTube = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.017, 0.13, 12), parkerizedSteel);
+      scopeTube.rotation.x = Math.PI / 2;
+      scopeTube.position.set(0, 0.125, 0.22);
+      g.add(scopeTube);
+    }
+    return g;
+  }
+
+  const recLen = isSniper ? 0.44 : isDp28 ? 0.42 : isUmp ? 0.3 : isScarl ? 0.36 : 0.34;
   const upperRec = new THREE.Mesh(
-    new THREE.BoxGeometry(0.056, isScarl ? 0.068 : 0.058, recLen),
-    isSniper || isScarl ? polymerMat : parkerizedSteel
+    new THREE.BoxGeometry(isDp28 ? 0.062 : 0.056, isScarl ? 0.068 : 0.058, recLen),
+    isKar98 ? walnutMat : isSniper || isScarl ? polymerMat : parkerizedSteel
   );
   upperRec.position.set(0, 0.038, recLen * 0.32);
   const lowerRec = new THREE.Mesh(
     new THREE.BoxGeometry(0.05, 0.046, recLen * 0.85),
-    isSniper ? polymerMat : gunmetal
+    isKar98 ? walnutMat : isSniper ? polymerMat : gunmetal
   );
   lowerRec.position.set(0, -0.008, recLen * 0.25);
 
@@ -1328,15 +1382,15 @@ export function createWeaponModel(
   rail.position.set(0, 0.074, recLen * 0.45);
   g.add(upperRec, lowerRec, rail);
 
-  const hgLen = isSniper ? 0.34 : isUmp ? 0.18 : 0.32;
+  const hgLen = isSniper ? 0.34 : isDp28 ? 0.38 : isUmp ? 0.18 : 0.32;
   const handguard = new THREE.Mesh(
     new THREE.BoxGeometry(0.048, 0.054, hgLen),
-    isAkm ? walnutMat : isScarl || isSniper ? polymerMat : parkerizedSteel
+    isAkm || isKar98 ? walnutMat : isScarl || isSniper ? polymerMat : parkerizedSteel
   );
   handguard.position.set(0, 0.034, recLen * 0.78 + hgLen * 0.45);
   g.add(handguard);
 
-  const barrelLen = isSniper ? 0.54 : isUmp ? 0.16 : 0.31;
+  const barrelLen = isSniper ? 0.56 : isDp28 ? 0.48 : isUmp ? 0.16 : 0.31;
   const barrelStartZ = recLen * 0.78 + hgLen * 0.85;
   const barrel = new THREE.Mesh(
     new THREE.CylinderGeometry(0.013, 0.017, barrelLen, 12),
@@ -1345,22 +1399,22 @@ export function createWeaponModel(
   barrel.rotation.x = Math.PI / 2;
   barrel.position.set(0, 0.04, barrelStartZ + barrelLen * 0.45);
   const muzzle = new THREE.Mesh(
-    new THREE.BoxGeometry(isSniper ? 0.038 : 0.026, 0.026, 0.07),
+    new THREE.BoxGeometry(isSniper ? 0.038 : isDp28 ? 0.03 : 0.026, isDp28 ? 0.03 : 0.026, isDp28 ? 0.1 : 0.07),
     gunmetal
   );
   muzzle.position.set(0, 0.04, barrelStartZ + barrelLen * 0.94);
   g.add(barrel, muzzle);
 
   const stock = new THREE.Mesh(
-    new THREE.BoxGeometry(0.044, isScarl ? 0.095 : 0.078, 0.25),
-    isAkm ? walnutMat : polymerMat
+    new THREE.BoxGeometry(0.044, isScarl ? 0.095 : 0.078, isKar98 ? 0.3 : 0.25),
+    isAkm || isKar98 || isDp28 ? walnutMat : polymerMat
   );
   stock.position.set(0, 0.01, -0.14);
   const buttPad = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.105, 0.032), parkerizedSteel);
-  buttPad.position.set(0, -0.002, -0.27);
+  buttPad.position.set(0, -0.002, isKar98 ? -0.295 : -0.27);
   g.add(stock, buttPad);
 
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.11, 0.05), polymerMat);
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.11, 0.05), isDp28 ? walnutMat : polymerMat);
   grip.position.set(0, -0.072, 0.015);
   grip.rotation.x = 0.28;
   g.add(grip);
@@ -1373,7 +1427,20 @@ export function createWeaponModel(
     g.add(underRail, vertGrip);
   }
 
-  if (isAkm) {
+  if (isDp28) {
+    // Iconic circular DP-28 top pan magazine + front bipod
+    const panMag = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.118, 0.034, 22), gunmetal);
+    panMag.position.set(0, 0.092, 0.22);
+    const panHub = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.042, 12), parkerizedSteel);
+    panHub.position.set(0, 0.098, 0.22);
+    const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.006, 0.24, 6), parkerizedSteel);
+    legL.position.set(-0.04, -0.085, 0.56);
+    legL.rotation.z = 0.24;
+    const legR = legL.clone();
+    legR.position.x = 0.04;
+    legR.rotation.z = -0.24;
+    g.add(panMag, panHub, legL, legR);
+  } else if (isAkm) {
     const magTop = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.11, 0.064), gunmetal);
     magTop.position.set(0, -0.07, 0.18);
     magTop.rotation.x = -0.18;
@@ -1381,10 +1448,18 @@ export function createWeaponModel(
     magLow.position.set(0, -0.155, 0.215);
     magLow.rotation.x = -0.46;
     g.add(magTop, magLow);
+  } else if (isKar98) {
+    // Bolt-action handle
+    const boltShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.055, 8), parkerizedSteel);
+    boltShaft.rotation.z = Math.PI / 2;
+    boltShaft.position.set(0.038, 0.048, 0.09);
+    const boltKnob = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 8), gunmetal);
+    boltKnob.position.set(0.068, 0.042, 0.09);
+    g.add(boltShaft, boltKnob);
   } else {
     const mag = new THREE.Mesh(
       new THREE.BoxGeometry(0.036, isSniper ? 0.075 : isUmp ? 0.2 : 0.17, isUmp ? 0.044 : 0.064),
-      parkerizedSteel
+      isScarl ? polymerMat : parkerizedSteel
     );
     mag.position.set(0, isSniper ? -0.055 : -0.1, 0.17);
     if (!isSniper && !isUmp) mag.rotation.x = -0.08;
@@ -1874,8 +1949,8 @@ export function createLootMesh(item: LootItem, textures?: WorldTextures): THREE.
   const g = new THREE.Group();
 
   let ringColor = 0xd97706;
-  if (item.category === 'medkit' || item.category === 'firstaid' || item.category === 'bandage' || item.category === 'energy') {
-    ringColor = 0xef4444;
+  if (item.category === 'medkit' || item.category === 'firstaid' || item.category === 'bandage' || item.category === 'syringe' || item.category === 'energy') {
+    ringColor = item.category === 'syringe' ? 0xf97316 : item.category === 'energy' ? 0x38bdf8 : 0xef4444;
   } else if (item.category === 'vest' || item.category === 'helmet' || item.category === 'backpack') {
     ringColor = item.level === 3 ? 0xfbbf24 : item.level === 2 ? 0x38bdf8 : 0x94a3b8;
   } else if (item.category === 'ammo') {
@@ -1902,29 +1977,77 @@ export function createLootMesh(item: LootItem, textures?: WorldTextures): THREE.
     w.scale.setScalar(1.38);
     w.rotation.z = Math.PI / 2;
     visual.add(w);
-  } else if (item.category === 'medkit' || item.category === 'firstaid') {
+  } else if (item.category === 'medkit') {
+    // Hard-shell Red & White Med Kit box with bold Red Cross
     const box = new THREE.Mesh(
-      new THREE.BoxGeometry(item.category === 'medkit' ? 0.5 : 0.4, 0.22, 0.32),
-      new THREE.MeshStandardMaterial({ color: item.category === 'medkit' ? 0xf1f5f9 : 0xe2e8f0, roughness: 0.45 })
+      new THREE.BoxGeometry(0.52, 0.24, 0.34),
+      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.38, metalness: 0.28 })
     );
-    const cross1 = new THREE.Mesh(
-      new THREE.BoxGeometry(0.2, 0.04, 0.065),
-      new THREE.MeshStandardMaterial({ color: 0xdc2626 })
+    const whiteBadge = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.11, 0.11, 0.03, 18),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
     );
-    cross1.position.y = 0.12;
-    const cross2 = new THREE.Mesh(
-      new THREE.BoxGeometry(0.065, 0.04, 0.2),
-      new THREE.MeshStandardMaterial({ color: 0xdc2626 })
+    whiteBadge.position.y = 0.125;
+    const cross1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.035, 0.045), new THREE.MeshStandardMaterial({ color: 0xdc2626 }));
+    cross1.position.y = 0.132;
+    const cross2 = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.035, 0.14), new THREE.MeshStandardMaterial({ color: 0xdc2626 }));
+    cross2.position.y = 0.132;
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.05, 0.05), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7 }));
+    handle.position.set(0, 0.14, 0.15);
+    visual.add(box, whiteBadge, cross1, cross2, handle);
+  } else if (item.category === 'firstaid') {
+    // Orange & Dark Grey soft pouch First Aid Kit with White Cross
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.2, 0.3),
+      new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.65, metalness: 0.08 })
     );
-    cross2.position.y = 0.12;
-    visual.add(box, cross1, cross2);
+    const strap = new THREE.Mesh(
+      new THREE.BoxGeometry(0.44, 0.21, 0.07),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.75 })
+    );
+    const cross1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, 0.045), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+    cross1.position.y = 0.11;
+    const cross2 = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.03, 0.14), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+    cross2.position.y = 0.11;
+    visual.add(box, strap, cross1, cross2);
+  } else if (item.category === 'syringe') {
+    // Adrenaline Syringe Injection: glowing red serum inside silver/glass barrel
+    const glassBarrel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.055, 0.28, 14),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.55, roughness: 0.12, metalness: 0.3 })
+    );
+    glassBarrel.rotation.z = Math.PI / 2;
+    const serum = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.042, 0.042, 0.19, 12),
+      new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xdc2626, emissiveIntensity: 0.65, roughness: 0.2 })
+    );
+    serum.rotation.z = Math.PI / 2;
+    serum.position.x = -0.02;
+    const plunger = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025, 0.025, 0.18, 10),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.88, roughness: 0.2 })
+    );
+    plunger.rotation.z = Math.PI / 2;
+    plunger.position.x = -0.2;
+    const needle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.006, 0.006, 0.14, 6),
+      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, metalness: 0.95, roughness: 0.15 })
+    );
+    needle.rotation.z = Math.PI / 2;
+    needle.position.x = 0.2;
+    visual.add(glassBarrel, serum, plunger, needle);
   } else if (item.category === 'bandage') {
     const roll = new THREE.Mesh(
       new THREE.CylinderGeometry(0.14, 0.14, 0.26, 12),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72 })
+      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.78 })
     );
     roll.rotation.z = Math.PI / 2;
-    visual.add(roll);
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.145, 0.145, 0.075, 12),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 })
+    );
+    band.rotation.z = Math.PI / 2;
+    visual.add(roll, band);
   } else if (item.category === 'energy') {
     const can = new THREE.Mesh(
       new THREE.CylinderGeometry(0.09, 0.09, 0.32, 12),

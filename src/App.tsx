@@ -15,6 +15,22 @@ import {
   OUTFITS,
 } from './game/constants';
 import { BattleRoyaleEngine } from './game/engine';
+import {
+  broadcastPlayerState,
+  generateUidFromHandle,
+  inviteFriendToRoom,
+  leaveRoom,
+  loadSocialState,
+  makeEmptyRemotePlayer,
+  registerOrUpdateSocialUser,
+  removeFriendMutual,
+  respondFriendRequest,
+  respondRoomInvite,
+  sendFriendRequest,
+  SocialState,
+  subscribeRemotePlayerStates,
+  subscribeSocial,
+} from './game/socialStore';
 import { GamePhase, GunSkinId, HudSnapshot, MatchSummary, PlayerProfile } from './game/types';
 
 const PROFILE_KEY = 'pubg_aim_profile_v3';
@@ -113,6 +129,7 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [showCustomize, setShowCustomize] = useState(false);
   const [studioFinished, setStudioFinished] = useState(false);
+  const [socialState, setSocialState] = useState<SocialState>(() => loadSocialState());
   const [isPortrait, setIsPortrait] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
   );
@@ -160,6 +177,105 @@ export default function App() {
       localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
     } catch {}
   }, [profile]);
+
+  // Subscribe to cross-tab real-time social updates (friend requests, mutual accepts, room invites)
+  useEffect(() => {
+    return subscribeSocial((fresh) => {
+      setSocialState(fresh);
+    });
+  }, []);
+
+  // Ensure logged-in account always has a persistent UID registered in the directory
+  useEffect(() => {
+    if (!profile.loggedIn) return;
+    const handle = profile.loginAccount || profile.name || 'guest';
+    const expectedUid = generateUidFromHandle(handle);
+    if (profile.uid !== expectedUid) {
+      setProfile((prev) => ({ ...prev, uid: expectedUid }));
+    }
+    registerOrUpdateSocialUser({
+      accountHandle: handle,
+      name: profile.name,
+      avatarId: profile.avatarId,
+      characterId: profile.characterId,
+      outfitId: profile.outfitId,
+      rankPoints: profile.rankPoints,
+    });
+    setSocialState(loadSocialState());
+  }, [
+    profile.loggedIn,
+    profile.loginAccount,
+    profile.name,
+    profile.avatarId,
+    profile.characterId,
+    profile.outfitId,
+    profile.rankPoints,
+    profile.uid,
+  ]);
+
+  const myUid = profile.uid || '';
+  const activeRoom = myUid
+    ? Object.values(socialState.rooms).find(
+        (r) => r.memberUids.includes(myUid) && Date.now() - r.updatedAt < 1000 * 60 * 30
+      ) || null
+    : null;
+  const incomingRequests = myUid
+    ? socialState.requests.filter((r) => r.toUid === myUid && r.status === 'pending')
+    : [];
+  const outgoingRequests = myUid
+    ? socialState.requests.filter((r) => r.fromUid === myUid && r.status === 'pending')
+    : [];
+  const incomingInvites = myUid
+    ? socialState.roomInvites.filter((i) => i.toUid === myUid && i.status === 'pending')
+    : [];
+
+  const activeRoomId = activeRoom?.id || '';
+
+  // Live Multiplayer sync across tabs/windows for active room members (~10 Hz)
+  useEffect(() => {
+    if (!myUid || !activeRoomId) {
+      engineRef.current?.clearRemotePlayers();
+      return;
+    }
+    const unsubscribe = subscribeRemotePlayerStates((remote) => {
+      if (remote.uid === myUid || remote.roomId !== activeRoomId) return;
+      engineRef.current?.updateRemotePlayer(remote);
+    });
+
+    const isMatchActive =
+      phase === 'spawn_island' || phase === 'plane' || phase === 'parachute' || phase === 'playing';
+    let timer: number | null = null;
+    if (isMatchActive) {
+      timer = window.setInterval(() => {
+        const local = engineRef.current?.getLocalPlayerSyncState();
+        if (!local) return;
+        broadcastPlayerState(
+          makeEmptyRemotePlayer(
+            myUid,
+            activeRoomId,
+            profile.name,
+            profile.characterId,
+            profile.outfitId,
+            local.x,
+            local.y,
+            local.z,
+            local.yaw,
+            local.pitch,
+            local.hp,
+            local.alive,
+            local.stance,
+            local.weaponId,
+            local.moving
+          )
+        );
+      }, 100);
+    }
+
+    return () => {
+      unsubscribe();
+      if (timer !== null) window.clearInterval(timer);
+    };
+  }, [myUid, activeRoomId, phase, profile.name, profile.characterId, profile.outfitId]);
 
   const handleMatchEnd = useCallback((summary: MatchSummary) => {
     setMatchSummary(summary);
@@ -270,16 +386,31 @@ export default function App() {
   };
 
   const handleLogin = (
-    provider: 'google' | 'facebook' | 'whatsapp',
+    provider: 'google' | 'facebook' | 'guest' | 'whatsapp',
     accountName: string,
     accountHandle: string
   ) => {
+    const uid = generateUidFromHandle(accountHandle);
+    const chosenName =
+      provider === 'guest'
+        ? accountName
+        : accountName.split(' ')[0] || 'TARIQ';
+    registerOrUpdateSocialUser({
+      accountHandle,
+      name: chosenName,
+      avatarId: profile.avatarId,
+      characterId: profile.characterId,
+      outfitId: profile.outfitId,
+      rankPoints: profile.rankPoints,
+    });
+    setSocialState(loadSocialState());
     setProfile((prev) => ({
       ...prev,
       loggedIn: true,
+      uid,
       loginProvider: provider,
       loginAccount: accountHandle,
-      name: prev.name && prev.name !== 'Tariq' && prev.name !== 'TARIQ' ? prev.name : prev.name || accountName.split(' ')[0] || 'TARIQ',
+      name: chosenName,
     }));
   };
 
@@ -331,7 +462,7 @@ export default function App() {
 
   const handleStartMatch = () => {
     setMatchSummary(null);
-    setPhase('plane');
+    setPhase('spawn_island');
     engineRef.current?.startMatch();
   };
 
@@ -398,6 +529,50 @@ export default function App() {
           profile={profile}
           muted={muted}
           isRotated={rotateToLandscape}
+          socialUsers={socialState.users}
+          incomingRequests={incomingRequests}
+          outgoingRequests={outgoingRequests}
+          incomingInvites={incomingInvites}
+          activeRoom={activeRoom}
+          onSendFriendRequest={(targetUid) => {
+            if (!myUid) return { ok: false, message: 'Please log in first.' };
+            const res = sendFriendRequest(myUid, profile.name, targetUid);
+            setSocialState(loadSocialState());
+            return res;
+          }}
+          onRespondFriendRequest={(reqId, action) => {
+            if (!myUid) return { ok: false, message: 'Please log in first.' };
+            const res = respondFriendRequest(reqId, myUid, action);
+            setSocialState(loadSocialState());
+            return res;
+          }}
+          onRemoveFriend={(friendUid) => {
+            if (!myUid) return;
+            removeFriendMutual(myUid, friendUid);
+            setSocialState(loadSocialState());
+          }}
+          onInviteFriendToRoom={(friendUid) => {
+            if (!myUid) return { ok: false, message: 'Please log in first.' };
+            const res = inviteFriendToRoom(myUid, profile.name, friendUid, profile.selectedMap);
+            setSocialState(loadSocialState());
+            return { ok: res.ok, message: res.message };
+          }}
+          onRespondRoomInvite={(invId, action) => {
+            if (!myUid) return { ok: false, message: 'Please log in first.' };
+            const res = respondRoomInvite(invId, myUid, action);
+            if (res.ok && action === 'accept' && res.room) {
+              setProfile((prev) => ({ ...prev, selectedMap: res.room!.mapId }));
+            }
+            setSocialState(loadSocialState());
+            return { ok: res.ok, message: res.message };
+          }}
+          onLeaveRoom={() => {
+            if (myUid && activeRoom) {
+              leaveRoom(activeRoom.id, myUid);
+              engineRef.current?.clearRemotePlayers();
+              setSocialState(loadSocialState());
+            }
+          }}
           onToggleMute={handleToggleMute}
           onUpdateProfile={handleUpdateProfile}
           onClaimGunSkin={handleClaimGunSkin}
@@ -418,7 +593,7 @@ export default function App() {
         />
       )}
 
-      {(phase === 'plane' || phase === 'parachute' || phase === 'playing') && hud && (
+      {(phase === 'spawn_island' || phase === 'plane' || phase === 'parachute' || phase === 'playing') && hud && (
         <GameHud
           hud={hud}
           engine={engineRef.current}

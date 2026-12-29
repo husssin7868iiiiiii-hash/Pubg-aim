@@ -12,10 +12,19 @@ import {
   WeaponSpec,
 } from './types';
 
-export const MAP_SIZE = 8000;
-export const MAP_HALF = 4000;
+export const WORLD_SCALE = 0.72;
+export const MAP_SIZE = 4600;
+export const MAP_HALF = 2300;
 export const WATER_LEVEL = 0;
 export const TOTAL_PLAYERS = 100;
+
+export const SPAWN_ISLAND = {
+  x: 0,
+  z: -2680,
+  y: 8.5,
+  radius: 44,
+  waitSeconds: 5,
+};
 
 export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   m416: {
@@ -77,6 +86,86 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     auto: true,
     canScope: true,
     color: '#c97834',
+  },
+  kar98: {
+    id: 'kar98',
+    name: 'KAR98K',
+    slot: 'primary',
+    ammoType: '762',
+    damage: 79,
+    headshotMult: 2.5,
+    fireRate: 0.85,
+    magSize: 5,
+    reloadTime: 2.8,
+    bulletSpeed: 980,
+    range: 1100,
+    recoilPitch: 0.045,
+    recoilYaw: 0.011,
+    spreadHip: 0.048,
+    spreadAds: 0.0009,
+    auto: false,
+    canScope: true,
+    color: '#8c5a35',
+  },
+  dp28: {
+    id: 'dp28',
+    name: 'DP-28',
+    slot: 'primary',
+    ammoType: '762',
+    damage: 51,
+    headshotMult: 2.2,
+    fireRate: 9.1,
+    magSize: 47,
+    reloadTime: 3.3,
+    bulletSpeed: 790,
+    range: 680,
+    recoilPitch: 0.018,
+    recoilYaw: 0.009,
+    spreadHip: 0.036,
+    spreadAds: 0.0045,
+    auto: true,
+    canScope: true,
+    color: '#4b5563',
+  },
+  p90: {
+    id: 'p90',
+    name: 'P90',
+    slot: 'primary',
+    ammoType: '9mm',
+    damage: 34,
+    headshotMult: 2.0,
+    fireRate: 16.5,
+    magSize: 50,
+    reloadTime: 2.1,
+    bulletSpeed: 640,
+    range: 420,
+    recoilPitch: 0.01,
+    recoilYaw: 0.006,
+    spreadHip: 0.021,
+    spreadAds: 0.004,
+    auto: true,
+    canScope: true,
+    color: '#374151',
+  },
+  uzi: {
+    id: 'uzi',
+    name: 'UZI',
+    slot: 'primary',
+    ammoType: '9mm',
+    damage: 26,
+    headshotMult: 1.9,
+    fireRate: 20.0,
+    magSize: 35,
+    reloadTime: 1.55,
+    bulletSpeed: 480,
+    range: 310,
+    recoilPitch: 0.011,
+    recoilYaw: 0.008,
+    spreadHip: 0.027,
+    spreadAds: 0.006,
+    auto: true,
+    canScope: true,
+    color: '#52525b',
   },
   awm: {
     id: 'awm',
@@ -181,16 +270,16 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
 };
 
 export const POIS: POILocation[] = [
-  { id: 'pochinki', name: 'Pochinki', x: -430, z: -210, radius: 420, tier: 'high' },
-  { id: 'school', name: 'School', x: 640, z: -650, radius: 360, tier: 'high' },
-  { id: 'military', name: 'Military Base', x: 160, z: 2240, radius: 520, tier: 'high' },
-  { id: 'forest', name: 'Mylta Forest', x: -1840, z: -1170, radius: 820, tier: 'medium' },
-  { id: 'bridge', name: 'Sosnovka Bridge', x: 160, z: 1240, radius: 260, tier: 'landmark' },
-  { id: 'river', name: 'Silver River', x: -1200, z: 1140, radius: 420, tier: 'landmark' },
-  { id: 'georgopol', name: 'Georgopol', x: -1570, z: 310, radius: 460, tier: 'high' },
-  { id: 'farm', name: 'Eastern Farm', x: 1770, z: 320, radius: 380, tier: 'medium' },
-  { id: 'yasnaya', name: 'Yasnaya Polyana', x: 1640, z: -1570, radius: 420, tier: 'high' },
-  { id: 'rozhok', name: 'Rozhok', x: -215, z: -1500, radius: 340, tier: 'medium' },
+  { id: 'pochinki', name: 'Pochinki', x: -310, z: -151, radius: 300, tier: 'high' },
+  { id: 'school', name: 'School', x: 461, z: -468, radius: 260, tier: 'high' },
+  { id: 'military', name: 'Military Base', x: 115, z: 1613, radius: 375, tier: 'high' },
+  { id: 'forest', name: 'Mylta Forest', x: -1325, z: -842, radius: 590, tier: 'medium' },
+  { id: 'bridge', name: 'Sosnovka Bridge', x: 115, z: 893, radius: 190, tier: 'landmark' },
+  { id: 'river', name: 'Silver River', x: -864, z: 821, radius: 300, tier: 'landmark' },
+  { id: 'georgopol', name: 'Georgopol', x: -1130, z: 223, radius: 330, tier: 'high' },
+  { id: 'farm', name: 'Eastern Farm', x: 1274, z: 230, radius: 275, tier: 'medium' },
+  { id: 'yasnaya', name: 'Yasnaya Polyana', x: 1181, z: -1130, radius: 300, tier: 'high' },
+  { id: 'rozhok', name: 'Rozhok', x: -155, z: -1080, radius: 245, tier: 'medium' },
 ];
 
 export interface CharacterSpec {
@@ -544,8 +633,8 @@ export interface MapSpec {
 }
 
 export const MAPS: MapSpec[] = [
-  { id: 'erangel', name: 'Erangel Valley', subtitle: 'Daylight Green · Compact 8×8 km', badge: 'MAP 1' },
-  { id: 'snow', name: 'Vikendi Snow', subtitle: 'Snowy Ground · Frozen Pines & Peaks', badge: 'MAP 2' },
+  { id: 'erangel', name: 'Erangel Valley', subtitle: 'Daylight Green · Compact 4.6×4.6 km', badge: 'MAP 1' },
+  { id: 'snow', name: 'Vikendi Snow', subtitle: 'Snowy Ground · Compact 4.6×4.6 km', badge: 'MAP 2' },
 ];
 
 export const AVATARS = [
@@ -611,12 +700,12 @@ export const DAILY_REWARDS = [
 ];
 
 export const ZONE_PHASES = [
-  { waitSec: 30, shrinkSec: 22, radius: 2600, dps: 1.5 },
-  { waitSec: 30, shrinkSec: 22, radius: 1700, dps: 3.0 },
-  { waitSec: 30, shrinkSec: 20, radius: 980, dps: 5.5 },
-  { waitSec: 28, shrinkSec: 20, radius: 500, dps: 9.0 },
-  { waitSec: 25, shrinkSec: 20, radius: 210, dps: 14.0 },
-  { waitSec: 25, shrinkSec: 20, radius: 40, dps: 22.0 },
+  { waitSec: 25, shrinkSec: 18, radius: 1550, dps: 1.5 },
+  { waitSec: 24, shrinkSec: 18, radius: 990, dps: 3.0 },
+  { waitSec: 22, shrinkSec: 16, radius: 590, dps: 5.5 },
+  { waitSec: 20, shrinkSec: 16, radius: 300, dps: 9.0 },
+  { waitSec: 18, shrinkSec: 15, radius: 130, dps: 14.0 },
+  { waitSec: 16, shrinkSec: 15, radius: 28, dps: 22.0 },
 ];
 
 export const BOT_NAMES = [

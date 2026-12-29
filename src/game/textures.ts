@@ -27,6 +27,7 @@ export interface WorldTextures {
   gunmetal: THREE.CanvasTexture;
   gunmetalNormal: THREE.CanvasTexture;
   walnutWood: THREE.CanvasTexture;
+  fdeTan: THREE.CanvasTexture;
   humanFace: THREE.CanvasTexture;
   humanFaceMale: THREE.CanvasTexture;
   humanFaceFemale: THREE.CanvasTexture;
@@ -59,6 +60,9 @@ const UAZ_HEADLIGHT_URL = '/src/assets/images/uaz_headlight_lens_1796306793497.j
 const REAL_EARTH_TERRAIN_URL = '/src/assets/images/real_earth_terrain_1796351135245.jpg';
 const REAL_HOUSE_MARBLE_URL = '/src/assets/images/real_house_marble_1796351133563.jpg';
 const REAL_HOUSE_TILES_URL = '/src/assets/images/real_house_tiles_1796351134240.jpg';
+const WEAPON_GUNMETAL_URL = '/src/assets/images/weapon_gunmetal_dark_1798518642216.jpg';
+const WEAPON_WOOD_URL = '/src/assets/images/weapon_akm_wood_1798518642055.jpg';
+const WEAPON_FDE_TAN_URL = '/src/assets/images/weapon_fde_tan_1798518641736.jpg';
 
 function makeCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas');
@@ -213,7 +217,10 @@ function hydrateAiFaceCanvas(
 }
 
 export function createWorldTextures(renderer: THREE.WebGLRenderer): WorldTextures {
-  const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+  const isMobile =
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  const maxAniso = Math.min(isMobile ? 2 : 4, renderer.capabilities.getMaxAnisotropy());
 
   // 1. Realistic Sunlit Erangel Soil, Wild Grass & Pebble PBR Set (512x512 Albedo + Normal + Roughness)
   const [gc, gctx] = makeCanvas(512);
@@ -714,6 +721,17 @@ export function createWorldTextures(renderer: THREE.WebGLRenderer): WorldTexture
   const gunmetal = finalizeTexture(gmc, maxAniso, 2, 2, true);
   const gunmetalNormal = heightCanvasToNormal(gmc, maxAniso, 2, 2, 1.4);
 
+  const gmImg = new Image();
+  gmImg.crossOrigin = 'anonymous';
+  gmImg.onload = () => {
+    gmctx.drawImage(gmImg, 0, 0, 256, 256);
+    gunmetal.needsUpdate = true;
+    const derived = heightCanvasToNormal(gmc, maxAniso, 2, 2, 1.8);
+    gunmetalNormal.image = derived.image;
+    gunmetalNormal.needsUpdate = true;
+  };
+  gmImg.src = WEAPON_GUNMETAL_URL;
+
   // 14. Oiled Walnut Wood Grain (256x256)
   const [wgc, wgctx] = makeCanvas(256);
   wgctx.fillStyle = '#532d18';
@@ -724,6 +742,27 @@ export function createWorldTextures(renderer: THREE.WebGLRenderer): WorldTexture
     wgctx.fillRect(0, y, 256, 3);
   }
   const walnutWood = finalizeTexture(wgc, maxAniso, 1, 2, true);
+
+  const woodImg = new Image();
+  woodImg.crossOrigin = 'anonymous';
+  woodImg.onload = () => {
+    wgctx.drawImage(woodImg, 0, 0, 256, 256);
+    walnutWood.needsUpdate = true;
+  };
+  woodImg.src = WEAPON_WOOD_URL;
+
+  // 14b. SCAR-L Flat Dark Earth (FDE) Polymer Texture
+  const [fdec, fdectx] = makeCanvas(256);
+  fdectx.fillStyle = '#a48d68';
+  fdectx.fillRect(0, 0, 256, 256);
+  const fdeTan = finalizeTexture(fdec, maxAniso, 1, 1, true);
+  const fdeImg = new Image();
+  fdeImg.crossOrigin = 'anonymous';
+  fdeImg.onload = () => {
+    fdectx.drawImage(fdeImg, 0, 0, 256, 256);
+    fdeTan.needsUpdate = true;
+  };
+  fdeImg.src = WEAPON_FDE_TAN_URL;
 
   // 15. AI UE5 MetaHuman Male & Female Faces + Body Skin PBR Set
   const buildFallbackFaceCanvas = (): HTMLCanvasElement => {
@@ -1186,6 +1225,7 @@ export function createWorldTextures(renderer: THREE.WebGLRenderer): WorldTexture
     gunmetal,
     gunmetalNormal,
     walnutWood,
+    fdeTan,
     humanFace: humanFaceMale,
     humanFaceMale,
     humanFaceFemale,
