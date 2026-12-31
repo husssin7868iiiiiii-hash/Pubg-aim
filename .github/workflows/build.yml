@@ -15,7 +15,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - run: npm install
+      - run: npm install.- run: npm install --legacy-peer-deps
       - run: npm install @capacitor/core @capacitor/android
       - run: npm install -D @capacitor/cli
       - run: npm run build
